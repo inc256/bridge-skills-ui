@@ -1,5 +1,6 @@
 import { updateSupabaseUserMetadata, uploadProfileImageToStorage } from "../../../supabase-storage";
 import { getApiBaseUrl } from "../../../api-base";
+import { getSupabaseConfig as getSharedSupabaseConfig } from "../../../supabase-config";
 
 // api.ts - Admin portal API client (enhanced, auth-safe version)
 
@@ -117,8 +118,8 @@ export type DailyActivity = {
 };
 
 const API_BASE = getApiBaseUrl();
-const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, "");
-const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined;
+const SUPABASE_URL = getSharedSupabaseConfig().url;
+const SUPABASE_ANON_KEY = getSharedSupabaseConfig().anonKey;
 
 type SupabaseAuthUser = {
   id: string;

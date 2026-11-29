@@ -4,13 +4,14 @@ import {
   uploadProfileImageToStorage,
 } from "../../../supabase-storage";
 import { getApiBaseUrl } from "../../../api-base";
+import { getSupabaseConfig as getSharedSupabaseConfig } from "../../../supabase-config";
 
 const API_BASE = getApiBaseUrl();
 
 const SUPABASE_MEDIA_URL =
   "https://xcxuhqghaddopvzhapgw.supabase.co/storage/v1/object/public/media";
-const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, "");
-const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined;
+const SUPABASE_URL = getSharedSupabaseConfig().url;
+const SUPABASE_ANON_KEY = getSharedSupabaseConfig().anonKey;
 
 export function resolveCourseMedia(value: unknown, folder: "audio" | "pdf" | "ppt") {
   const media =
