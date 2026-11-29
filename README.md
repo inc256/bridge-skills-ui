@@ -26,6 +26,15 @@ npm run dev:tutor
 npm run dev:admin
 ```
 
+The student and tutor apps proxy `/api` requests to `http://127.0.0.1:8000`, so start the Django API before using those apps. Add the Supabase project URL and anon/publishable key to `apps/student/.env.local` and `apps/tutor/.env.local`:
+
+```env
+VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+VITE_SUPABASE_ANON_KEY=your-anon-or-publishable-key
+```
+
+Do not use a Supabase service-role key in the browser. The API base defaults to the local `/api` proxy; set `VITE_API_BASE_URL` only when connecting to a different API origin.
+
 Build all apps:
 
 ```sh

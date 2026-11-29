@@ -1,3 +1,5 @@
+import { updateSupabaseUserMetadata, uploadProfileImageToStorage } from "../../../supabase-storage";
+
 // api.ts - Admin portal API client (enhanced, auth-safe version)
 
 export type Course = {
@@ -113,7 +115,21 @@ export type DailyActivity = {
   active_users?: number;
 };
 
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL as string | undefined) ?? "https://techbridge-backend-rust.vercel.app/api/v1";
+const API_BASE = ((import.meta.env?.VITE_API_BASE_URL as string | undefined) ?? "/api").replace(/\/+$/, "");
+const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, "");
+const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined;
+
+type SupabaseAuthUser = {
+  id: string;
+  email?: string;
+  user_metadata?: Record<string, unknown>;
+};
+
+type SupabaseAuthSession = {
+  access_token: string;
+  refresh_token: string;
+  user: SupabaseAuthUser;
+};
 
 function formatTotalDuration(totalSeconds: number, fallback: string) {
   if (!totalSeconds) return fallback;
@@ -188,6 +204,51 @@ function writeSession(session: any | null, keepSignedIn?: boolean) {
   }
 }
 
+function getSupabaseConfig() {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    throw new Error("Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable admin sign-in.");
+  }
+  return { url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY };
+}
+
+function normalizeSession(session: SupabaseAuthSession) {
+  const metadata = session.user?.user_metadata ?? {};
+  const firstName = String(metadata.first_name ?? "");
+  const lastName = String(metadata.second_name ?? "");
+  return {
+    access: session.access_token,
+    refresh: session.refresh_token,
+    user: {
+      id: session.user.id,
+      email: session.user.email ?? "",
+      first_name: firstName,
+      last_name: lastName,
+      full_name: [firstName, lastName].filter(Boolean).join(" "),
+      avatar: typeof metadata.avatar_url === "string" ? metadata.avatar_url : undefined,
+    },
+  };
+}
+
+async function supabaseAuthRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const { url, anonKey } = getSupabaseConfig();
+  const response = await fetch(`${url}/auth/v1${path}`, {
+    method: "POST",
+    headers: {
+      apikey: anonKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const message = payload?.msg ?? payload?.message ?? payload?.error_description ?? payload?.error;
+    const error = new Error(typeof message === "string" ? message : `Authentication failed with status ${response.status}`) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
+  return (await response.json()) as T;
+}
+
 let refreshInFlight: Promise<boolean> | null = null;
 
 export function getStoredSession() {
@@ -214,16 +275,10 @@ export function isAccessTokenExpired(token: string | undefined) {
   }
 }
 
-// Paths that must NEVER get a Bearer header attached, and must never trigger
-// a refresh-and-retry on 401. SimpleJWT's JWTAuthentication raises 401
-// "Given token not valid for any token type" if an Authorization header is
-// present and invalid — even on AllowAny views — so a stale/expired session
-// sitting in localStorage can silently break login/refresh unless these are
-// explicitly excluded from ever carrying a token.
-const PUBLIC_PATHS = ["/auth/login/", "/auth/register/", "/auth/token/"];
-
-function isPublicPath(path: string) {
-  return PUBLIC_PATHS.some((p) => path.includes(p));
+function isPublicApiRequest(method: string, path: string) {
+  if (method !== "GET") return false;
+  const normalizedPath = path.split("?", 1)[0].replace(/\/+$/, "/");
+  return ["/health/", "/categories/", "/courses/"].includes(normalizedPath);
 }
 
 async function refreshToken(): Promise<boolean> {
@@ -241,18 +296,20 @@ async function refreshToken(): Promise<boolean> {
   if (!session?.refresh) return false;
 
   try {
-    const refreshResponse = await fetch(`${API_BASE}/auth/token/refresh/`, {
+    const { url, anonKey } = getSupabaseConfig();
+    const refreshResponse = await fetch(`${url}/auth/v1/token?grant_type=refresh_token`, {
       method: "POST",
       headers: {
+        apikey: anonKey,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ refresh: session.refresh }),
+      body: JSON.stringify({ refresh_token: session.refresh }),
     });
 
     if (!refreshResponse.ok) return false;
-    const data = await refreshResponse.json();
-    if (data?.access) {
-      writeSession({ ...session, access: data.access, refresh: data.refresh ?? session.refresh });
+    const data = await refreshResponse.json() as SupabaseAuthSession;
+    if (data?.access_token) {
+      writeSession(normalizeSession(data));
       return true;
     }
     return false;
@@ -269,21 +326,22 @@ async function refreshToken(): Promise<boolean> {
  */
 export async function apiRequest<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   const headers = new Headers(init.headers);
-  const isAuthPath = isPublicPath(path);
+  const method = (init.method ?? "GET").toUpperCase();
+  const isPublicRequest = isPublicApiRequest(method, path);
   let session = readSession();
 
-  if (!isAuthPath && session?.access && isAccessTokenExpired(session.access) && session.refresh) {
+  if (!isPublicRequest && session?.access && isAccessTokenExpired(session.access) && session.refresh) {
     await refreshToken();
     session = readSession();
   }
 
-  if (!isAuthPath && !session?.access) {
+  if (!isPublicRequest && !session?.access) {
     const authError = new Error("Your admin session has expired. Please sign in again.") as Error & { status?: number };
     authError.status = 401;
     throw authError;
   }
 
-  if (session?.access && !isAuthPath) headers.set("Authorization", `Bearer ${session.access}`);
+  if (session?.access && !isPublicRequest) headers.set("Authorization", `Bearer ${session.access}`);
   if (!headers.has("Content-Type") && init.body && typeof init.body === "string") headers.set("Content-Type", "application/json");
 
   let response: Response;
@@ -295,7 +353,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
   }
 
   if (!response.ok) {
-    if (response.status === 401 && !retried && !isAuthPath) {
+    if (response.status === 401 && !retried && !isPublicRequest) {
       const refreshed = await refreshToken();
       if (refreshed) {
         return apiRequest<T>(path, init, true);
@@ -311,7 +369,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
       // clone() is required: once .json() or .text() consumes the body
       // stream, calling the other on the same response object will throw.
       const payload = await response.clone().json();
-      detail = typeof payload === "string" ? payload : payload?.detail ?? payload?.message ?? JSON.stringify(payload);
+      detail = typeof payload === "string" ? payload : payload?.error ?? payload?.detail ?? payload?.message ?? JSON.stringify(payload);
     } catch {
       try {
         detail = await response.clone().text();
@@ -343,79 +401,88 @@ export function decodeJwt(token: string): any | null {
 }
 
 export async function login(identifier: string, password: string, keepSignedIn = true) {
-  const cleanIdentifier = identifier.trim();
-  const cleanPassword = password.trim();
+  const cleanEmail = identifier.trim();
 
-  if (!cleanIdentifier || !cleanPassword) {
+  if (!cleanEmail || !password) {
     throw new Error("Email and password are required");
   }
 
-  const primaryField = cleanIdentifier.includes("@") ? "email" : "username";
-  const fallbackField = primaryField === "email" ? "username" : "email";
-  const attempt = (field: "email" | "username") => apiRequest<any>("/auth/login/", {
-    method: "POST",
-    body: JSON.stringify({ [field]: cleanIdentifier, password: cleanPassword }),
+  const data = await supabaseAuthRequest<SupabaseAuthSession>("/token?grant_type=password", {
+    email: cleanEmail,
+    password,
   });
-
-  const session = await attempt(primaryField).catch((error: unknown) => {
-    if (typeof error !== "object" || error === null || !("status" in error) || error.status !== 400) {
-      throw error;
-    }
-    return attempt(fallbackField).catch(() => {
-      throw error;
-    });
-  });
-
-  if (!session?.access) {
-    throw new Error("Login response did not include an access token.");
+  if (!data.access_token) {
+    throw new Error("Sign-in succeeded without an access token.");
   }
-
+  const session = normalizeSession(data);
   writeSession(session, keepSignedIn);
   return session;
 }
 
-export async function register(payload: {
-  email: string;
-  username: string;
-  password: string;
-  password2: string;
-  first_name?: string;
-  last_name?: string;
-  role?: string;
-}) {
-  return await apiRequest<any>("/auth/register/", {
-    method: "POST",
-    body: JSON.stringify(payload),
+export async function getCurrentUser() {
+  const response = await apiRequest<any>("/me/");
+  const profile = response?.profile ?? response;
+  const firstName = profile?.first_name ?? "";
+  const secondName = profile?.second_name ?? profile?.last_name ?? "";
+  return {
+    ...profile,
+    full_name: profile?.full_name || [firstName, secondName].filter(Boolean).join(" "),
+    avatar: readSession()?.user?.avatar ?? profile?.avatar ?? null,
+  };
+}
+
+async function getProfileSession() {
+  let session = readSession();
+  if (session?.refresh && (!session.access || isAccessTokenExpired(session.access))) {
+    if (!(await refreshToken())) {
+      clearStoredSession();
+      throw new Error("Your admin session has expired. Please sign in again.");
+    }
+    session = readSession();
+  }
+  if (!session?.access || isAccessTokenExpired(session.access)) {
+    if (session?.access || session?.refresh) clearStoredSession();
+    throw new Error(session ? "Your admin session has expired. Please sign in again." : "Please sign in to upload a profile photo.");
+  }
+  return session;
+}
+
+export async function uploadProfileImage(file: File): Promise<string> {
+  const session = await getProfileSession();
+  const { url, anonKey } = getSupabaseConfig();
+  return uploadProfileImageToStorage({
+    file,
+    userId: String(session.user?.id ?? ""),
+    supabaseUrl: url,
+    anonKey,
+    accessToken: session.access,
   });
 }
 
-/**
- * Fetches the profile of the currently authenticated user.
- * ADJUST THIS PATH to match your backend — common options:
- *   "/auth/me/"  "/users/me/"  "/auth/user/"  "/accounts/profile/"
- * Check your Network tab or backend urls.py to confirm.
- */
-export async function getCurrentUser() {
-  return apiRequest<any>("/auth/me/");
+export async function updateProfileAvatar(avatarUrl: string): Promise<string> {
+  const session = await getProfileSession();
+  const { url, anonKey } = getSupabaseConfig();
+  const metadata = await updateSupabaseUserMetadata({
+    metadata: { avatar_url: avatarUrl },
+    supabaseUrl: url,
+    anonKey,
+    accessToken: session.access,
+  });
+  const avatar = metadata.avatar_url;
+  if (typeof avatar !== "string" || !avatar) {
+    throw new Error("Supabase Auth did not confirm the profile photo URL.");
+  }
+  session.user.avatar = avatar;
+  writeSession(session);
+  return avatar;
 }
 
-/**
- * Resolves the current user's role, trying the JWT claims first
- * (no extra network request) and falling back to a profile fetch.
- */
-export async function getCurrentUserRole(accessToken?: string): Promise<string | null> {
-  if (accessToken) {
-    const claims = decodeJwt(accessToken);
-    if (claims?.role) return claims.role;
-  }
+export async function getCurrentUserRole(_accessToken?: string): Promise<string | null> {
   const me = await getCurrentUser();
-  return me?.role ?? null;
+  return typeof me?.role === "string" ? me.role.toLowerCase() : null;
 }
 
 export async function logout() {
-  try {
-    await apiRequest("/auth/logout/", { method: "POST" });
-  } catch {}
   writeSession(null);
 }
 
@@ -769,23 +836,18 @@ export async function getTutors(): Promise<Tutor[]> {
  * Get categories with course counts
  */
 export async function getCategories() {
-  try {
-    const payload = await apiRequest<any>("/categories/");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
-    const totalStudents = list.reduce((sum: number, cat: any) => sum + Number(cat?.total_students || 0), 0) || 1;
+  const payload = await apiRequest<any>("/categories/");
+  const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+  const totalStudents = list.reduce((sum: number, cat: any) => sum + Number(cat?.total_students || 0), 0) || 1;
 
-    return list.map((item: any) => ({
-      id: item?.id || "",
-      name: item?.name || "Uncategorized",
-      students: Number(item?.total_students || 0),
-      courses: Number(item?.courses_count || 0),
-      percentage: totalStudents > 0 ? Math.round((Number(item?.total_students || 0) / totalStudents) * 100) : 0,
-      color: item?.color || "#15803D",
-    }));
-  } catch (error) {
-    console.error("Error fetching categories:", error);
-    return [];
-  }
+  return list.map((item: any) => ({
+    id: item?.id || "",
+    name: item?.name || "Uncategorized",
+    students: Number(item?.total_students || 0),
+    courses: Number(item?.courses_count || 0),
+    percentage: totalStudents > 0 ? Math.round((Number(item?.total_students || 0) / totalStudents) * 100) : 0,
+    color: item?.color || "#15803D",
+  }));
 }
 
 /**

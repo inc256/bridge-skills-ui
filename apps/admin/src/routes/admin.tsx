@@ -42,7 +42,7 @@ import {
 } from "lucide-react";
 import { PortalShell } from "@/components/portal-shell";
 import { AdminAuthPage } from "@/components/admin-auth-page";
-import { apiRequest, clearStoredSession, getStoredSession, isAccessTokenExpired, logout as apiLogout } from "@/lib/api";
+import { clearStoredSession, getCurrentUser, getStoredSession, isAccessTokenExpired, logout as apiLogout } from "@/lib/api";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({
@@ -117,10 +117,21 @@ function AdminLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const normalizedPath = pathname !== "/" && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
 
-  const [user, setUser] = useState<{ name: string; role: string; initials: string } | null>(null);
+  const [user, setUser] = useState<{ name: string; role: string; initials: string; avatar?: string | null } | null>(null);
   const [checking, setChecking] = useState(true);
 
   const onLoginPage = normalizedPath === "/admin";
+
+  useEffect(() => {
+    const handleAvatarUpdate = (event: Event) => {
+      const avatar = (event as CustomEvent<unknown>).detail;
+      if (typeof avatar === "string") {
+        setUser((current) => current ? { ...current, avatar } : current);
+      }
+    };
+    window.addEventListener("profile-avatar-updated", handleAvatarUpdate);
+    return () => window.removeEventListener("profile-avatar-updated", handleAvatarUpdate);
+  }, []);
 
   useEffect(() => {
     // No need to check auth on the login page itself.
@@ -141,10 +152,11 @@ function AdminLayout() {
 
     (async () => {
       try {
-        const me = await apiRequest<any>('/auth/me/');
+        const me = await getCurrentUser();
         if (cancelled) return;
 
-        if (!me || !ALLOWED_ROLES.includes(me.role)) {
+        const role = typeof me?.role === "string" ? me.role.toLowerCase() : "";
+        if (!me || !ALLOWED_ROLES.includes(role)) {
           await router.navigate({ to: "/admin" });
           return;
         }
@@ -152,8 +164,9 @@ function AdminLayout() {
         const displayName = me.full_name || me.username || me.email || "Admin";
         setUser({
           name: displayName,
-          role: me.role,
+          role,
           initials: getInitials(displayName),
+          avatar: typeof me.avatar === "string" ? me.avatar : null,
         });
       } catch (error) {
         console.error('Auth check failed:', error);

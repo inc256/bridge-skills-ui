@@ -43,6 +43,10 @@ export type NavSection = {
   icon?: ReactNode;
 };
 
+function AvatarContent({ src, initials }: { src?: string | null; initials: string }) {
+  return src ? <img src={src} alt="" className="h-full w-full object-cover" /> : initials;
+}
+
 export function PortalShell({
   nav,
   navSections,
@@ -54,11 +58,11 @@ export function PortalShell({
   nav?: NavItem[];
   navSections?: NavSection[];
   title: string;
-  user?: { name: string; role: string; initials: string; email?: string } | null;
+  user?: { name: string; role: string; initials: string; email?: string; avatar?: string | null } | null;
   accent?: "student" | "tutor" | "admin";
   onLogout?: () => void;
 }) {
-  const safeUser = user ?? { name: "Loading…", role: "User", initials: "…" };
+  const safeUser = user ?? { name: "Loading…", role: "User", initials: "…", avatar: null };
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isNavigating = useRouterState({ select: (s) => s.status === "pending" });
   
@@ -221,8 +225,8 @@ export function PortalShell({
             </div>
             <div className="portal-sidebar-profile">
               <div className="portal-sidebar-avatar-wrap">
-                <div className="portal-sidebar-avatar">
-                  {getUserInitials()}
+                <div className="portal-sidebar-avatar overflow-hidden">
+                  <AvatarContent src={safeUser.avatar} initials={getUserInitials()} />
                 </div>
                 <Link to="/admin/settings" onClick={() => setMobileNavOpen(false)} className="portal-sidebar-avatar-edit" aria-label="Edit profile">
                   <Pencil className="h-3 w-3" />
@@ -282,7 +286,9 @@ export function PortalShell({
         </div>
         <div className="portal-sidebar-profile">
           <div className="portal-sidebar-avatar-wrap">
-            <div className="portal-sidebar-avatar">{getUserInitials()}</div>
+            <div className="portal-sidebar-avatar overflow-hidden">
+              <AvatarContent src={safeUser.avatar} initials={getUserInitials()} />
+            </div>
             <Link to="/admin/settings" className="portal-sidebar-avatar-edit" aria-label="Edit profile" title="Edit profile">
               <Pencil className="h-3 w-3" />
             </Link>
@@ -326,8 +332,8 @@ export function PortalShell({
             className="portal-sidebar-user-button w-full flex items-center gap-3 rounded-xl p-2 hover:bg-gray-100 dark:hover:bg-gray-700 transition-all duration-200 group"
             aria-label="Open account menu"
           >
-            <div className={`grid h-9 w-9 place-items-center rounded-full ${accentStyle.primary} text-white text-sm font-semibold ring-2 ${accentStyle.ring} group-hover:ring-4 transition-all`}>
-              {getUserInitials()}
+            <div className={`grid h-9 w-9 place-items-center overflow-hidden rounded-full ${accentStyle.primary} text-white text-sm font-semibold ring-2 ${accentStyle.ring} group-hover:ring-4 transition-all`}>
+              <AvatarContent src={safeUser.avatar} initials={getUserInitials()} />
             </div>
             <div className="portal-sidebar-user-copy min-w-0 flex-1 text-left">
               <div className="truncate text-sm font-medium text-gray-900 dark:text-white">{getUserName()}</div>
@@ -341,8 +347,8 @@ export function PortalShell({
             <div className="absolute bottom-full left-3 right-3 mb-1 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xl overflow-hidden z-50 animate-in slide-in-from-bottom-2 duration-200">
               <div className="p-4 border-b border-gray-200 dark:border-gray-700">
                 <div className="flex items-center gap-3">
-                  <div className={`grid h-12 w-12 place-items-center rounded-full ${accentStyle.primary} text-white text-lg font-semibold`}>
-                    {getUserInitials()}
+                  <div className={`grid h-12 w-12 place-items-center overflow-hidden rounded-full ${accentStyle.primary} text-white text-lg font-semibold`}>
+                    <AvatarContent src={safeUser.avatar} initials={getUserInitials()} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold text-gray-900 dark:text-white">{getUserName()}</div>
@@ -394,16 +400,16 @@ export function PortalShell({
                 aria-label="Open profile menu"
                 aria-haspopup="true"
                 aria-expanded={headerMenuOpen}
-                className={`grid h-9 w-9 place-items-center rounded-full ${accentStyle.primaryBg} ${accentStyle.primaryText} text-xs font-semibold ring-2 ${accentStyle.ring} transition hover:scale-105 focus-visible:outline-none focus-visible:ring-2`}
+                className={`grid h-9 w-9 place-items-center overflow-hidden rounded-full ${accentStyle.primaryBg} ${accentStyle.primaryText} text-xs font-semibold ring-2 ${accentStyle.ring} transition hover:scale-105 focus-visible:outline-none focus-visible:ring-2`}
               >
-                {getUserInitials()}
+                <AvatarContent src={safeUser.avatar} initials={getUserInitials()} />
               </button>
               {headerMenuOpen && (
                 <div className="absolute right-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl animate-in fade-in slide-in-from-top-2 duration-150 dark:border-gray-700 dark:bg-gray-800">
                   <div className="border-b border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/50">
                     <div className="flex items-center gap-3">
-                      <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${accentStyle.primary} text-sm font-semibold text-white`}>
-                        {getUserInitials()}
+                      <div className={`grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full ${accentStyle.primary} text-sm font-semibold text-white`}>
+                        <AvatarContent src={safeUser.avatar} initials={getUserInitials()} />
                       </div>
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">{getUserName()}</p>

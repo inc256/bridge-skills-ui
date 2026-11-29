@@ -2,14 +2,14 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Users, GraduationCap, BookOpen, Award, ArrowUpRight, ArrowDownRight } from "lucide-react";
 
 export const Route = createFileRoute("/admin/")({
-  component: AdminDashboard,
+  component: AdminDashboardPreview,
 });
 
-function AdminDashboard() {
+export function AdminDashboardPreview() {
   return (
     <div className="space-y-8">
       <div>
-        <p className="text-sm text-muted-foreground">Platform overview · Last 30 days</p>
+        <p className="text-sm text-muted-foreground">Preview dashboard · sample data only</p>
         <h2 className="mt-1 text-[28px] font-semibold tracking-tight">Good afternoon, Elena.</h2>
       </div>
 
@@ -42,7 +42,7 @@ function AdminDashboard() {
             </div>
             <div className="flex gap-1 rounded-[10px] border border-border p-1 text-xs">
               {["7d", "30d", "90d", "1y"].map((r, i) => (
-                <button key={r} className={`rounded-md px-2.5 py-1 ${i === 1 ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>{r}</button>
+                <button key={r} disabled className={`cursor-not-allowed rounded-md px-2.5 py-1 opacity-70 ${i === 1 ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>{r}</button>
               ))}
             </div>
           </div>
@@ -88,8 +88,8 @@ function AdminDashboard() {
                   <div className="text-xs text-muted-foreground">{p.by}</div>
                 </div>
                 <div className="flex gap-2">
-                  <button className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-secondary">Review</button>
-                  <button className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90">Approve</button>
+                  <button disabled title="Preview only" className="cursor-not-allowed rounded-lg border border-border px-3 py-1.5 text-xs font-medium opacity-60">Review</button>
+                  <button disabled title="Preview only" className="cursor-not-allowed rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground opacity-60">Approve</button>
                 </div>
               </li>
             ))}

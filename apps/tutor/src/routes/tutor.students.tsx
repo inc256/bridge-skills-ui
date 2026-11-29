@@ -1,86 +1,254 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ChevronDown, Mail, MoreVertical, Phone, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { AlertCircle, ChevronDown, Mail, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { getPublishedTutorCourses, getTutorStudents } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { TutorPageSkeleton } from "@/components/tutor-page-skeleton";
 
 export const Route = createFileRoute("/tutor/students")({
   component: TutorStudents,
+  pendingComponent: () => <TutorPageSkeleton variant="students" />,
 });
 
-const MOCK_STUDENTS = [
-  {
-    id: "100056",
-    name: "Johan Richard",
-    email: "johan.richard@example.com",
-    phone: "+256 700 100 056",
-    course: "Diploma in Cloud Computing",
-    gender: "Male",
-    age: 17,
-  },
-  {
-    id: "106076",
-    name: "John Doe",
-    email: "john.doe@example.com",
-    phone: "+256 700 106 076",
-    course: "Diploma in Software Engineering",
-    gender: "Male",
-    age: 27,
-  },
-  {
-    id: "111576",
-    name: "Jane Doe",
-    email: "jane.doe@example.com",
-    phone: "+256 700 111 576",
-    course: "Introduction to Python",
-    gender: "Female",
-    age: 22,
-  },
-];
+type TutorStudent = {
+  id: string;
+  studentId: string;
+  name: string;
+  email: string;
+  avatar: string | null;
+  courseId: string;
+  course: string;
+  progress: number;
+  completed: boolean;
+  enrolledAt: string;
+};
 
-function StudentAvatar() {
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+}
+
+function normalizeEnrollment(
+  value: unknown,
+  courseTitles: Map<string, string>,
+  index: number,
+): TutorStudent | null {
+  const enrollment = asRecord(value);
+  const course = asRecord(enrollment.course ?? enrollment.course_detail ?? enrollment.course_data);
+  const courseId = stringValue(enrollment.course_id ?? course.id);
+  const courseTitle = courseTitles.get(courseId) ?? stringValue(enrollment.course_title);
+  if (!courseId || !courseTitle) return null;
+
+  const studentRecord = asRecord(
+    enrollment.user ??
+      enrollment.student ??
+      enrollment.learner ??
+      enrollment.profile ??
+      enrollment.student_profile ??
+      enrollment.student_details ??
+      enrollment.user_details,
+  );
+  const student = {
+    ...studentRecord,
+    ...asRecord(studentRecord.user),
+    ...asRecord(studentRecord.profile),
+    ...asRecord(studentRecord.user_detail),
+  };
+  const studentId =
+    stringValue(enrollment.user_id ?? enrollment.student_id ?? student.user_id ?? student.id) ||
+    `student-${index}`;
+  const email = stringValue(
+    student.email ?? student.email_address ?? enrollment.email ?? enrollment.student_email,
+  );
+  const fullName = stringValue(
+    student.full_name ??
+      student.display_name ??
+      student.name ??
+      enrollment.user_name ??
+      enrollment.student_name,
+  );
+  const givenName = stringValue(
+    student.first_name ?? enrollment.student_first_name ?? enrollment.first_name,
+  );
+  const familyName = stringValue(
+    student.second_name ??
+      student.last_name ??
+      enrollment.student_second_name ??
+      enrollment.second_name ??
+      enrollment.last_name,
+  );
+  const name =
+    fullName ||
+    [givenName, familyName].filter(Boolean).join(" ") ||
+    stringValue(student.username) ||
+    (studentId.startsWith("student-") ? "Student" : `Student ${studentId.slice(0, 8)}`);
+  const avatar = stringValue(
+    student.avatar ??
+      student.avatar_url ??
+      student.profile_image ??
+      student.profile_picture ??
+      student.photo_url ??
+      enrollment.avatar ??
+      enrollment.student_avatar ??
+      enrollment.profile_image,
+  );
+  const rawProgress = Number(
+    enrollment.progress ?? enrollment.completion_percentage ?? enrollment.completion ?? 0,
+  );
+  const progress = Number.isFinite(rawProgress) ? Math.min(100, Math.max(0, rawProgress)) : 0;
+  const status = stringValue(enrollment.status).toLowerCase();
+  const enrolledValue = stringValue(
+    enrollment.enrolled_at ?? enrollment.created_at ?? enrollment.joined_at,
+  );
+  const enrolledDate = enrolledValue ? new Date(enrolledValue) : null;
+
+  return {
+    id: stringValue(enrollment.id) || `${studentId}-${courseId}`,
+    studentId,
+    name,
+    email,
+    avatar: avatar || null,
+    courseId,
+    course: courseTitle,
+    progress,
+    completed: status === "completed" || progress >= 100,
+    enrolledAt:
+      enrolledDate && !Number.isNaN(enrolledDate.getTime())
+        ? enrolledDate.toLocaleDateString()
+        : "—",
+  };
+}
+
+function StudentAvatar({ name, avatar }: { name: string; avatar: string | null }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => setImageFailed(false), [avatar]);
+
   return (
-    <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-[#fcd34d]">
-      <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
-        <circle cx="32" cy="32" r="32" fill="#fcd34d" />
-        <path d="M32 36C39.732 36 46 29.732 46 22C46 14.268 39.732 8 32 8C24.268 8 18 14.268 18 22C18 29.732 24.268 36 32 36Z" fill="#9ca3af" />
-        <path d="M10 64C10 51.85 19.85 42 32 42C44.15 42 54 51.85 54 64" fill="#4b5563" />
-        <rect x="20" y="20" width="10" height="8" rx="2" fill="#111827" />
-        <rect x="34" y="20" width="10" height="8" rx="2" fill="#111827" />
-        <path d="M30 24H34M20 24H14M44 24H50" stroke="#111827" strokeWidth="2" />
-      </svg>
+    <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-[#fcd34d] text-xs font-semibold text-[#374151]">
+      {avatar && !imageFailed ? (
+        <img
+          src={avatar}
+          alt={`${name}'s profile`}
+          className="h-full w-full object-cover"
+          onError={() => setImageFailed(true)}
+        />
+      ) : (
+        name
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((part) => part[0])
+          .join("")
+          .toUpperCase()
+      )}
     </span>
   );
 }
 
 function TutorStudents() {
+  const { user } = useAuth();
   const [search, setSearch] = useState("");
   const [courseFilter, setCourseFilter] = useState("all");
   const [progressFilter, setProgressFilter] = useState("all");
+  const [students, setStudents] = useState<TutorStudent[]>([]);
+  const [courses, setCourses] = useState<Array<{ id: string; title: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const courses = useMemo(
-    () => Array.from(new Set(MOCK_STUDENTS.map((student) => student.course))),
-    [],
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    setStudents([]);
+    setCourses([]);
+    if (!user?.id) {
+      setError("Your tutor profile could not be identified.");
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    Promise.all([getPublishedTutorCourses(user.id), getTutorStudents()])
+      .then(([publishedCourses, enrollments]) => {
+        if (!active) return;
+        const courseTitles = new Map<string, string>(
+          publishedCourses.map((course) => [course.id, course.title]),
+        );
+        setCourses(publishedCourses.map((course) => ({ id: course.id, title: course.title })));
+        setStudents(
+          enrollments
+            .map((enrollment, index) => normalizeEnrollment(enrollment, courseTitles, index))
+            .filter((student): student is TutorStudent => student !== null),
+        );
+      })
+      .catch((cause: unknown) => {
+        if (active)
+          setError(cause instanceof Error ? cause.message : "Could not load student enrollments.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  const studentCount = useMemo(
+    () => new Set(students.map((student) => student.studentId)).size,
+    [students],
   );
 
   const filteredStudents = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return MOCK_STUDENTS.filter((student) => {
+    return students.filter((student) => {
       const matchesSearch =
         !query ||
         student.name.toLowerCase().includes(query) ||
         student.email.toLowerCase().includes(query) ||
         student.course.toLowerCase().includes(query);
-      const matchesCourse =
-        courseFilter === "all" || student.course === courseFilter;
+      const matchesCourse = courseFilter === "all" || student.courseId === courseFilter;
       const matchesProgress =
         progressFilter === "all" ||
-        (progressFilter === "progress" && student.age < 20) ||
-        (progressFilter === "completed" && student.age >= 20);
+        (progressFilter === "progress" && !student.completed) ||
+        (progressFilter === "completed" && student.completed);
       return matchesSearch && matchesCourse && matchesProgress;
     });
-  }, [search, courseFilter, progressFilter]);
+  }, [students, search, courseFilter, progressFilter]);
+
+  if (loading) {
+    return <TutorPageSkeleton variant="students" />;
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-1 pb-24 sm:px-2 lg:pb-8">
+      <section className="flex items-center justify-between rounded-2xl border border-[#d1d5db] bg-white p-5 dark:border-[#293b30] dark:bg-[#111b16]">
+        <div>
+          <h1 className="text-xl font-semibold text-[#1f2937] dark:text-white">Students</h1>
+          <p className="mt-1 text-sm text-[#6b7280] dark:text-[#a6b8aa]">
+            Enrolled in your published courses
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-2xl font-semibold text-[#0f763f] dark:text-[#86efac]">
+            {loading ? "…" : error ? "—" : studentCount}
+          </p>
+          <p className="text-xs text-[#6b7280] dark:text-[#a6b8aa]">Total students</p>
+        </div>
+      </section>
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
       <section className="flex flex-col gap-4 rounded-2xl border border-[#d1d5db] bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] dark:border-[#293b30] dark:bg-[#111b16] md:flex-row md:items-center">
         <label className="relative flex min-w-0 flex-1 items-center">
           <Search className="absolute left-4 h-5 w-5 text-[#1f2937] dark:text-[#d1d5db]" />
@@ -101,8 +269,8 @@ function TutorStudents() {
             >
               <option value="all">All Courses</option>
               {courses.map((course) => (
-                <option key={course} value={course}>
-                  {course}
+                <option key={course.id} value={course.id}>
+                  {course.title}
                 </option>
               ))}
             </select>
@@ -125,15 +293,14 @@ function TutorStudents() {
       </section>
 
       <section className="overflow-x-auto rounded-2xl border border-[#d1d5db] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.02)] dark:border-[#293b30] dark:bg-[#111b16]">
-        <table className="w-full min-w-[760px] border-collapse text-left">
+        <table className="w-full min-w-[800px] border-collapse text-left">
           <thead>
             <tr className="text-[#0f763f] dark:text-[#86efac]">
-              <th className="w-[10%] px-6 py-4 text-[15px] font-medium">Id</th>
               <th className="w-[25%] px-6 py-4 text-[15px] font-medium">Student</th>
-              <th className="w-[30%] px-6 py-4 text-[15px] font-medium">Course</th>
-              <th className="w-[10%] px-6 py-4 text-[15px] font-medium">Gender</th>
-              <th className="w-[10%] px-6 py-4 text-[15px] font-medium">Age</th>
-              <th className="w-[15%] px-6 py-4 text-[15px] font-medium">Actions</th>
+              <th className="w-[25%] px-6 py-4 text-[15px] font-medium">Course</th>
+              <th className="w-[25%] px-6 py-4 text-[15px] font-medium">Email</th>
+              <th className="w-[15%] px-6 py-4 text-[15px] font-medium">Progress</th>
+              <th className="w-[10%] px-6 py-4 text-[15px] font-medium">Enrolled</th>
             </tr>
           </thead>
           <tbody>
@@ -142,10 +309,9 @@ function TutorStudents() {
                 key={student.id}
                 className="border-t border-[#d1d5db] text-[15px] text-[#6b7280] transition hover:bg-[#f9fafb] dark:border-[#293b30] dark:text-[#a6b8aa] dark:hover:bg-[#17251d]"
               >
-                <td className="px-6 py-4">{student.id}</td>
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-3">
-                    <StudentAvatar />
+                    <StudentAvatar name={student.name} avatar={student.avatar} />
                     <span className="font-semibold text-[#1f2937] dark:text-white">
                       {student.name}
                     </span>
@@ -156,44 +322,35 @@ function TutorStudents() {
                     {student.course}
                   </div>
                 </td>
-                <td className="px-6 py-4">{student.gender}</td>
-                <td className="px-6 py-4">{student.age}</td>
                 <td className="px-6 py-4">
-                  <div className="flex items-center gap-4">
-                    <button
-                      type="button"
-                      title={`Call ${student.name}`}
-                      aria-label={`Call ${student.name}`}
-                      className="text-[#6b7280] transition hover:text-[#1f2937] dark:text-[#a6b8aa] dark:hover:text-white"
-                    >
-                      <Phone className="h-[22px] w-[22px]" />
-                    </button>
+                  {student.email ? (
                     <a
                       href={`mailto:${student.email}`}
                       title={`Email ${student.name}`}
                       aria-label={`Email ${student.name}`}
-                      className="text-[#6b7280] transition hover:text-[#1f2937] dark:text-[#a6b8aa] dark:hover:text-white"
+                      className="inline-flex items-center gap-2 text-[#6b7280] transition hover:text-[#1f2937] dark:text-[#a6b8aa] dark:hover:text-white"
                     >
-                      <Mail className="h-[22px] w-[22px]" />
+                      <Mail className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{student.email}</span>
                     </a>
-                    <button
-                      type="button"
-                      title={`More actions for ${student.name}`}
-                      aria-label={`More actions for ${student.name}`}
-                      className="text-[#6b7280] transition hover:text-[#1f2937] dark:text-[#a6b8aa] dark:hover:text-white"
-                    >
-                      <MoreVertical className="h-[22px] w-[22px]" />
-                    </button>
-                  </div>
+                  ) : (
+                    "—"
+                  )}
                 </td>
+                <td className="px-6 py-4">{Math.round(student.progress)}%</td>
+                <td className="px-6 py-4">{student.enrolledAt}</td>
               </tr>
             ))}
           </tbody>
         </table>
 
-        {filteredStudents.length === 0 && (
+        {!loading && !error && filteredStudents.length === 0 && (
           <div className="border-t border-[#d1d5db] px-6 py-12 text-center text-sm text-[#6b7280] dark:border-[#293b30] dark:text-[#a6b8aa]">
-            No students found
+            {courses.length === 0
+              ? "No published courses are available for your tutor account."
+              : students.length === 0
+                ? "No students are enrolled in your published courses yet."
+                : "No students match these filters."}
           </div>
         )}
       </section>

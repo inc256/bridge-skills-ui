@@ -1,40 +1,96 @@
-import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { Award, Clock, Users, Star, Check, ChevronRight, PlayCircle, Globe, Download } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CourseThumb } from "@/components/course-thumb";
 import { jsPDF } from "jspdf";
-import type { Course } from "@/lib/api";
-import {
-  enrollInMockCourse,
-  getMockCourse,
-  getMockCourseModules,
-  getMockWishlistCourses,
-  isMockCourseEnrolled,
-  toggleMockWishlist,
-  type MockModule,
-} from "@/lib/mock-course-data";
+import { enrollInCourse, getCourse, getCourseInstructor, getCourseModules, getCourses, getLocalWishlistCourses, getMyEnrollments, toggleLocalWishlist, type Course, type CourseInstructor } from "@/lib/api";
 
 export const Route = createFileRoute("/student/course/$slug")({
-  loader: ({ params }) => {
-    const course = getMockCourse(params.slug);
-    if (!course) throw notFound();
-    return { course, modules: getMockCourseModules(params.slug) };
+  loader: async ({ params }) => {
+    const courses = await getCourses();
+    const listedCourse = courses.find((course) => course.slug === params.slug);
+    if (!listedCourse) throw notFound();
+    const course = await getCourse(listedCourse.id);
+    const [modulesResult, instructorResult] = await Promise.allSettled([
+      getCourseModules(course.id),
+      getCourseInstructor(course.id),
+    ]);
+    let modules: CourseModule[] = [];
+    let curriculumError: string | null = null;
+    if (modulesResult.status === "fulfilled") {
+      modules = modulesResult.value;
+    } else {
+      console.error("Failed to load course curriculum:", modulesResult.reason);
+      curriculumError = modulesResult.reason instanceof Error
+        ? modulesResult.reason.message
+        : "Could not load the course curriculum.";
+    }
+    let instructor: CourseInstructor | null = null;
+    let instructorError: string | null = null;
+    if (instructorResult.status === "fulfilled") {
+      instructor = instructorResult.value;
+    } else {
+      console.error("Failed to load course instructor:", instructorResult.reason);
+      instructorError = instructorResult.reason instanceof Error
+        ? instructorResult.reason.message
+        : "Could not load instructor details.";
+    }
+    return { course, modules, curriculumError, instructor, instructorError };
   },
   component: CourseDetails,
   notFoundComponent: () => <div className="p-8">Course not found.</div>,
 });
 
+type CourseLesson = { id?: string | number; title: string; duration?: string };
+type CourseModule = { id?: string | number; title: string; duration?: string; lessons?: CourseLesson[] };
+
 function CourseDetails() {
-  const navigate = useNavigate();
   const loaderData = Route.useLoaderData();
   const course: Course = loaderData.course;
-  const modules: MockModule[] = loaderData.modules;
-  const [enrolled, setEnrolled] = useState(() => isMockCourseEnrolled(course.slug));
+  const [modules, setModules] = useState<CourseModule[]>(loaderData.modules);
+  const [curriculumError, setCurriculumError] = useState<string | null>(loaderData.curriculumError);
+  const [loadingCurriculum, setLoadingCurriculum] = useState(false);
+  const [instructor, setInstructor] = useState<CourseInstructor | null>(loaderData.instructor);
+  const [instructorError, setInstructorError] = useState<string | null>(loaderData.instructorError);
+  const [loadingInstructor, setLoadingInstructor] = useState(false);
+  const [enrolled, setEnrolled] = useState(false);
+  const [checkingEnrollment, setCheckingEnrollment] = useState(true);
   const [enrolling, setEnrolling] = useState(false);
   const [enrollmentError, setEnrollmentError] = useState<string | null>(null);
-  const [isBookmarked, setIsBookmarked] = useState(() => getMockWishlistCourses().some((item) => item.slug === course.slug));
+  const [enrollmentMessage, setEnrollmentMessage] = useState<string | null>(null);
+  const [isBookmarked, setIsBookmarked] = useState(() => getLocalWishlistCourses().some((item) => item.slug === course.slug));
   const [bookmarking, setBookmarking] = useState(false);
-  const raw = course.raw as Record<string, any>;
+  const raw = (course.raw ?? {}) as Record<string, any>;
+
+  useEffect(() => {
+    setModules(loaderData.modules);
+    setCurriculumError(loaderData.curriculumError);
+    setInstructor(loaderData.instructor);
+    setInstructorError(loaderData.instructorError);
+  }, [
+    loaderData.course.id,
+    loaderData.modules,
+    loaderData.curriculumError,
+    loaderData.instructor,
+    loaderData.instructorError,
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    getMyEnrollments()
+      .then((enrollments) => {
+        if (active) setEnrolled(enrollments.some((enrollment) => enrollment.course?.id === course.id));
+      })
+      .catch((cause: unknown) => {
+        if (active) setEnrollmentError(cause instanceof Error ? cause.message : "Could not check your enrollment.");
+      })
+      .finally(() => {
+        if (active) setCheckingEnrollment(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [course.id]);
 
   const getYoutubeId = (url: string | undefined) => {
     if (!url) return null;
@@ -48,12 +104,38 @@ function CourseDetails() {
     setBookmarking(true);
     setEnrollmentError(null);
     try {
-      const nextBookmarked = toggleMockWishlist(course);
+      const nextBookmarked = toggleLocalWishlist(course);
       setIsBookmarked(nextBookmarked);
     } catch (error) {
       setEnrollmentError(error instanceof Error ? error.message : "Unable to update bookmarks right now.");
     } finally {
       setBookmarking(false);
+    }
+  }
+
+  async function retryCurriculum() {
+    setLoadingCurriculum(true);
+    setCurriculumError(null);
+    try {
+      setModules(await getCourseModules(course.id));
+    } catch (error) {
+      console.error("Failed to reload course curriculum:", error);
+      setCurriculumError(error instanceof Error ? error.message : "Could not load the course curriculum.");
+    } finally {
+      setLoadingCurriculum(false);
+    }
+  }
+
+  async function retryInstructor() {
+    setLoadingInstructor(true);
+    setInstructorError(null);
+    try {
+      setInstructor(await getCourseInstructor(course.id));
+    } catch (error) {
+      console.error("Failed to reload course instructor:", error);
+      setInstructorError(error instanceof Error ? error.message : "Could not load instructor details.");
+    } finally {
+      setLoadingInstructor(false);
     }
   }
 
@@ -84,12 +166,14 @@ function CourseDetails() {
       write("Requirements", 14, 6);
       course.requirements.forEach((requirement: string) => write(`• ${requirement}`, 10, 3));
     }
+    write("Course curriculum", 14, 6);
     if (modules.length) {
-      write("Course curriculum", 14, 6);
       modules.forEach((module, index) => {
         write(`Module ${index + 1}: ${module.title}`, 12, 4);
-        (module.lessons ?? []).forEach((lesson: any) => write(`• ${lesson.title}${lesson.duration ? ` (${lesson.duration})` : ""}`, 10, 3));
+        (module.lessons ?? []).forEach((lesson) => write(`• ${lesson.title}${lesson.duration ? ` (${lesson.duration})` : ""}`, 10, 3));
       });
+    } else {
+      write("No modules or lessons have been added yet.", 10, 3);
     }
     pdf.save(`${course.slug}-syllabus.pdf`);
   }
@@ -98,12 +182,13 @@ function CourseDetails() {
     if (enrolled) return;
     setEnrolling(true);
     setEnrollmentError(null);
+    setEnrollmentMessage(null);
     try {
-      enrollInMockCourse(course.slug);
+      await enrollInCourse(course.id);
       setEnrolled(true);
-      navigate({ to: "/student/study/$slug", params: { slug: course.slug } });
+      setEnrollmentMessage("Enrollment saved. You can start learning now.");
     } catch (error) {
-      setEnrollmentError(error instanceof Error ? error.message : "Unable to save demo enrollment.");
+      setEnrollmentError(error instanceof Error ? error.message : "Unable to enroll in this course.");
     } finally {
       setEnrolling(false);
     }
@@ -117,23 +202,35 @@ function CourseDetails() {
     course.language ? { l: "Language", v: course.language } : null,
   ].filter(Boolean) as Array<{ l: string; v: string }>;
 
-  const instructorName = course.instructor || raw?.instructor?.name || raw?.instructor;
-  const instructorBioText = course.instructorBio || raw?.instructor?.bio || raw?.instructor_bio || raw?.instructor_description;
+  const profileName = [instructor?.first_name, instructor?.second_name].filter(Boolean).join(" ");
+  const instructorName = (course.instructor !== "Instructor" ? course.instructor : "") || profileName;
+  const instructorTitle = (course.instructorTitle !== "Course instructor" ? course.instructorTitle : "") || instructor?.headline || "";
+  const instructorBioText = [
+    course.instructorBio,
+    instructor?.bio,
+    raw?.instructor?.bio,
+    raw?.instructor_bio,
+    raw?.instructor_description,
+  ].find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? "";
+  const instructorAvatar = [
+    course.instructorAvatar,
+    instructor?.avatar,
+    instructor?.avatar_url,
+    instructor?.profile_picture,
+  ].find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? null;
   const accessLabel = raw?.access_label ?? raw?.access_type ?? raw?.access;
   const hasCourseStats = Boolean(course.rating > 0 || course.students > 0 || course.duration || course.language || course.subtitles);
   const courseOutcomes = course.learningOutcomes ?? [];
   const courseRequirements = course.requirements ?? [];
   const hasCurriculum = modules.length > 0;
   const curriculumLessonCount = modules.reduce((total, module) => total + (Array.isArray(module.lessons) ? module.lessons.length : 0), 0);
-  const curriculumDurationMinutes = modules.reduce((total, module) => total + (module.lessons ?? []).reduce((sum: number, lesson: any) => {
+  const curriculumDurationMinutes = modules.reduce((total, module) => total + (module.lessons ?? []).reduce((sum, lesson) => {
     const match = String(lesson.duration ?? "").match(/(\d+)\s*(h|m)/i);
     return sum + (match ? Number(match[1]) * (match[2].toLowerCase() === "h" ? 60 : 1) : 0);
   }, 0), 0);
   const curriculumDuration = curriculumDurationMinutes >= 60
     ? `${Math.floor(curriculumDurationMinutes / 60)}h${curriculumDurationMinutes % 60 ? ` ${curriculumDurationMinutes % 60}m` : ""}`
     : curriculumDurationMinutes ? `${curriculumDurationMinutes} min` : course.duration;
-  const hasInstructor = Boolean(instructorName || instructorBioText);
-
   return (
     <div className="space-y-8">
       <nav className="text-xs text-muted-foreground">
@@ -216,56 +313,97 @@ function CourseDetails() {
             </div>
           </section>
 
-          {hasCurriculum && (
-            <section className="mt-8">
-              <div className="flex items-end justify-between">
-                <h3 className="text-[18px] font-semibold">Curriculum</h3>
-                <div className="text-xs text-muted-foreground">{modules.length} module{modules.length === 1 ? "" : "s"} · {curriculumLessonCount} lessons · {curriculumDuration}</div>
-              </div>
-              <div className="mt-4 space-y-3">
-                {modules.map((m, i) => (
-                  <div key={m.id ?? i} className="card-surface p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-xs font-medium text-muted-foreground">Module {i + 1}: {m.title}</div>
-                      </div>
-                      <span className="text-xs text-muted-foreground">{m.lessons?.length ?? 0} lessons · {m.duration}</span>
-                    </div>
-                    {Array.isArray(m.lessons) && m.lessons.length > 0 ? (
-                      <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
-                        {m.lessons.map((l: any) => (
-                          <li key={l.id ?? l.title} className="flex items-center justify-between gap-3">
-                            <span>{l.title}</span>
-                            <span>{l.duration}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {hasInstructor && (
-            <section className="mt-8 card-surface p-6">
-              <h3 className="text-[18px] font-semibold">Your instructor</h3>
+          <section className="mt-8 card-surface p-6">
+            <h3 className="text-[18px] font-semibold">Your instructor</h3>
+            {instructorName || instructorTitle || instructorBioText || instructorAvatar ? (
               <div className="mt-4 flex gap-4">
-                <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-primary/10 text-primary text-lg font-semibold">
-                  {instructorName ? instructorName.split(" ").map((n: string) => n[0]).join("") : "?"}
-                </div>
+                {(instructorAvatar || instructorName) && (
+                  <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/10 text-primary text-lg font-semibold">
+                    {instructorAvatar
+                      ? <img src={instructorAvatar} alt={instructorName || "Instructor"} className="h-full w-full object-cover" />
+                      : instructorName.split(" ").map((name: string) => name[0]).join("")}
+                  </div>
+                )}
                 <div>
                   {instructorName && <div className="text-[15px] font-semibold">{instructorName}</div>}
-                  {course.instructorTitle && <div className="text-sm text-muted-foreground">{course.instructorTitle}</div>}
-                  {instructorBioText && (
-                    <p className="mt-3 text-sm text-muted-foreground">
-                      {instructorBioText}
-                    </p>
-                  )}
+                  {instructorTitle && <div className="text-sm text-muted-foreground">{instructorTitle}</div>}
+                  {instructorBioText ? (
+                    <div className="mt-3">
+                      <h4 className="text-sm font-medium">About the instructor</h4>
+                      <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{instructorBioText}</p>
+                    </div>
+                  ) : <p className="mt-3 text-sm text-muted-foreground">This instructor has not added a bio yet.</p>}
                 </div>
               </div>
-            </section>
-          )}
+            ) : loadingInstructor ? (
+              <p className="mt-4 text-sm text-muted-foreground">Loading instructor details...</p>
+            ) : instructorError ? (
+              <div role="alert" className="mt-4 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+                <p className="text-destructive">{instructorError}</p>
+                <button
+                  type="button"
+                  onClick={() => void retryInstructor()}
+                  className="mt-3 font-medium text-foreground underline underline-offset-4"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <p className="mt-4 text-sm text-muted-foreground">Instructor details are not available yet.</p>
+            )}
+
+            <div className="mt-6 border-t border-border pt-6">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <h4 className="text-base font-semibold">Course curriculum</h4>
+                {hasCurriculum && (
+                  <div className="text-xs text-muted-foreground">
+                    {modules.length} module{modules.length === 1 ? "" : "s"} · {curriculumLessonCount} lessons{curriculumDuration ? ` · ${curriculumDuration}` : ""}
+                  </div>
+                )}
+              </div>
+              {loadingCurriculum ? (
+                <p className="mt-3 text-sm text-muted-foreground">Loading course curriculum...</p>
+              ) : curriculumError ? (
+                <div role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+                  <p className="text-destructive">{curriculumError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void retryCurriculum()}
+                    className="mt-3 font-medium text-foreground underline underline-offset-4"
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : hasCurriculum ? (
+                <div className="mt-4 space-y-3">
+                  {modules.map((module, moduleIndex) => (
+                    <div key={module.id ?? moduleIndex} className="rounded-xl border border-border p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="text-sm font-medium">Module {moduleIndex + 1}: {module.title}</div>
+                        <span className="text-xs text-muted-foreground">
+                          {module.lessons?.length ?? 0} lessons{module.duration ? ` · ${module.duration}` : ""}
+                        </span>
+                      </div>
+                      {module.lessons?.length ? (
+                        <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
+                          {module.lessons.map((lesson, lessonIndex) => (
+                            <li key={lesson.id ?? `${module.id}-${lessonIndex}`} className="flex items-center justify-between gap-3">
+                              <span>{lesson.title}</span>
+                              {lesson.duration && <span>{lesson.duration}</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-3 text-sm text-muted-foreground">No lessons have been added to this module yet.</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-3 text-sm text-muted-foreground">No modules or lessons have been added to this course yet.</p>
+              )}
+            </div>
+          </section>
         </div>
 
         {/* Sidebar */}
@@ -277,7 +415,7 @@ function CourseDetails() {
               <Link
                 to="/student/study/$slug"
                 params={{ slug: course.slug }}
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-[14px] bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-[14px] bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 <PlayCircle className="h-4 w-4" /> Continue learning
               </Link>
@@ -285,14 +423,15 @@ function CourseDetails() {
               <button
                 type="button"
                 onClick={() => void handleAccessCourse()}
-                disabled={enrolling}
+                disabled={enrolling || checkingEnrollment}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-[14px] bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors disabled:cursor-wait disabled:opacity-60"
               >
-                {enrolling && <span className="skeleton h-4 w-16 rounded" aria-hidden="true" />}
-                {enrolling ? "Processing..." : "Enroll and start"}
+                {(enrolling || checkingEnrollment) && <span className="skeleton h-4 w-16 rounded" aria-hidden="true" />}
+                {checkingEnrollment ? "Checking..." : enrolling ? "Processing..." : "Enroll and start"}
               </button>
             )}
             {enrollmentError && <p className="mt-3 text-xs text-destructive">{enrollmentError}</p>}
+            {enrollmentMessage && <p role="status" className="mt-3 text-xs text-emerald-700 dark:text-emerald-300">{enrollmentMessage}</p>}
             <button
               type="button"
               onClick={() => void handleBookmark()}
@@ -309,7 +448,12 @@ function CourseDetails() {
                 </div>
               ))}
             </div>
-            <button type="button" onClick={downloadSyllabus} className="mt-4 inline-flex w-full items-center justify-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground">
+            <button
+              type="button"
+              onClick={downloadSyllabus}
+              disabled={loadingCurriculum || Boolean(curriculumError)}
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            >
               <Download className="h-3.5 w-3.5" /> Download syllabus (PDF)
             </button>
           </div>

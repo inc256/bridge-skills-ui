@@ -28,8 +28,12 @@
   color: #48604e;
 }
 
-.portal-top-app-bar [role="group"][aria-label="Color theme"] button:not([aria-pressed="true"]):hover,
-.student-top-app-bar [role="group"][aria-label="Color theme"] button:not([aria-pressed="true"]):hover {
+.portal-top-app-bar
+  [role="group"][aria-label="Color theme"]
+  button:not([aria-pressed="true"]):hover,
+.student-top-app-bar
+  [role="group"][aria-label="Color theme"]
+  button:not([aria-pressed="true"]):hover {
   background: #c8e6c9;
   color: #166534;
 }
@@ -45,13 +49,25 @@
   background: #1a2820 !important;
 }
 
-.dark .portal-top-app-bar [role="group"][aria-label="Color theme"] button:not([aria-pressed="true"]),
-.dark .student-top-app-bar [role="group"][aria-label="Color theme"] button:not([aria-pressed="true"]) {
+.dark
+  .portal-top-app-bar
+  [role="group"][aria-label="Color theme"]
+  button:not([aria-pressed="true"]),
+.dark
+  .student-top-app-bar
+  [role="group"][aria-label="Color theme"]
+  button:not([aria-pressed="true"]) {
   color: #a6b8aa;
 }
 
-.dark .portal-top-app-bar [role="group"][aria-label="Color theme"] button:not([aria-pressed="true"]):hover,
-.dark .student-top-app-bar [role="group"][aria-label="Color theme"] button:not([aria-pressed="true"]):hover {
+.dark
+  .portal-top-app-bar
+  [role="group"][aria-label="Color theme"]
+  button:not([aria-pressed="true"]):hover,
+.dark
+  .student-top-app-bar
+  [role="group"][aria-label="Color theme"]
+  button:not([aria-pressed="true"]):hover {
   background: #203629;
   color: #c4edcb;
 }
@@ -80,7 +96,10 @@
   background: #fff;
   color: #48604e;
   cursor: pointer;
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
 }
 
 .portal-sidebar-toggle:hover,
@@ -227,7 +246,9 @@
   font-size: 14px;
   font-weight: 500;
   text-decoration: none;
-  transition: background-color 160ms ease, color 160ms ease;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
 }
 
 .portal-sidebar-link:hover:not([aria-current="page"]) {
@@ -287,7 +308,9 @@
   font: inherit;
   font-weight: 600;
   text-align: left;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
 }
 
 .portal-sidebar-logout:hover {
@@ -536,6 +559,10 @@
 }
 
 .student-sidebar-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   max-width: 100%;
   margin-top: 10px;
   overflow: hidden;
@@ -545,6 +572,22 @@
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.student-sidebar-country {
+  display: block;
+  width: 24px;
+  height: 16px;
+  flex: 0 0 auto;
+  border-radius: 3px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 22%);
+}
+
+.student-sidebar-name > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .student-sidebar-profile.is-collapsed {
@@ -603,7 +646,9 @@
   font-size: 15px;
   font-weight: 500;
   text-decoration: none;
-  transition: background-color 0.2s, color 0.2s;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
 }
 
 .student-sidebar .student-nav-item:hover:not([aria-current="page"]) {

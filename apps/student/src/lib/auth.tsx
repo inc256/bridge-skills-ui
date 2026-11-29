@@ -1,6 +1,13 @@
 // apps/student/src/lib/auth.tsx
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
-import { clearStoredSession, getProfile, getStoredSession, isAccessTokenExpired, login as apiLogin, logout as apiLogout } from "./api";
+import {
+  clearStoredSession,
+  getProfile,
+  getStoredSession,
+  isAccessTokenExpired,
+  login as apiLogin,
+  logout as apiLogout,
+} from "./api";
 
 interface User {
   id?: string;
@@ -8,8 +15,11 @@ interface User {
   email?: string;
   first_name?: string;
   last_name?: string;
+  second_name?: string;
   full_name?: string;
+  country?: string;
   role?: string;
+  avatar?: string | null;
 }
 
 interface AuthContextType {
@@ -31,7 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Only run on client-side
   useEffect(() => {
     setIsClient(true);
-    
+
     const loadUser = async () => {
       const session = getStoredSession();
       if (!session?.access || (isAccessTokenExpired(session.access) && !session.refresh)) {
@@ -45,13 +55,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const profile = await getProfile();
         setUser(profile);
       } catch (error) {
-        console.error('Failed to load user profile:', error);
+        console.error("Failed to load user profile:", error);
         setUser(null);
       } finally {
         setIsLoading(false);
       }
     };
-    
+
     loadUser();
   }, []);
 
@@ -62,7 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(profile);
       return session;
     } catch (error) {
-      console.error('Failed to load profile after login:', error);
+      console.error("Failed to load profile after login:", error);
       return session;
     }
   };
@@ -111,7 +121,7 @@ export function useAuth() {
   const context = useContext(AuthContext);
   if (context === undefined) {
     // During SSR, return a default context instead of throwing
-    if (typeof window === 'undefined') {
+    if (typeof window === "undefined") {
       return {
         user: null,
         setUser: () => {},
@@ -121,7 +131,7 @@ export function useAuth() {
         isAuthenticated: false,
       };
     }
-    throw new Error('useAuth must be used within an AuthProvider');
+    throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
 }

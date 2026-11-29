@@ -13,103 +13,203 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CourseThumb } from "@/components/course-thumb";
-import { courses as demoCourses } from "@/lib/mock-data";
-import type { Course } from "@/lib/mock-data";
+import { StudentCoursesSkeleton } from "@/components/student-courses-skeleton";
+import {
+  getCategories,
+  getCourseCatalogStats,
+  getCourses,
+  getLocalWishlistCourses,
+  getMyEnrollments,
+  toggleLocalWishlist,
+  type Course,
+  type CourseCategory,
+} from "@/lib/api";
 
 export const Route = createFileRoute("/student/explore")({
   component: Explore,
+  pendingComponent: StudentCoursesSkeleton,
+  validateSearch: (search: Record<string, unknown>) => ({
+    q: typeof search.q === "string" ? search.q : "",
+  }),
 });
 
 // Types
-const categories = ["All", ...new Set(demoCourses.map((course) => course.category))];
 const levels = ["Any level", "Beginner", "Intermediate", "Advanced"];
-const sortOptions = ["Most popular", "Highest rated", "Newest", "Most students"];
-const DEMO_ENROLLED_SLUGS = new Set(["networking-essentials", "product-design-systems", "cloud-architect-aws"]);
-const DEMO_SAVED_SLUGS = ["ethical-hacking", "applied-machine-learning"];
+const sortOptions = ["Newest", "Title A-Z"];
 type CourseTab = "my-courses" | "all" | "saved" | "recommended";
 
 function Explore() {
-  const [filteredCourses, setFilteredCourses] = useState<Course[]>(demoCourses);
+  const routeSearch = Route.useSearch();
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [courseCategories, setCourseCategories] = useState<CourseCategory[]>([]);
+  const [filteredCourses, setFilteredCourses] = useState<Course[]>([]);
+  const [enrolledSlugs, setEnrolledSlugs] = useState<Set<string>>(new Set());
   const [cat, setCat] = useState("All");
   const [level, setLevel] = useState("Any level");
-  const [q, setQ] = useState("");
-  const [sortBy, setSortBy] = useState("Most popular");
+  const [q, setQ] = useState(routeSearch.q);
+  const [sortBy, setSortBy] = useState("Newest");
   const [activeTab, setActiveTab] = useState<CourseTab>("my-courses");
-  const [savedSlugs, setSavedSlugs] = useState<Set<string>>(() => new Set(DEMO_SAVED_SLUGS));
+  const [savedSlugs, setSavedSlugs] = useState<Set<string>>(new Set());
   const [showFilters, setShowFilters] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+  const [courseStatsError, setCourseStatsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQ(routeSearch.q);
+  }, [routeSearch.q]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadCourses() {
+      try {
+        const [availableCourses, categories] = await Promise.all([
+          getCourses(),
+          getCategories().catch((cause: unknown) => {
+            if (active) {
+              setCategoryError(
+                cause instanceof Error ? cause.message : "Could not load course categories.",
+              );
+            }
+            return [];
+          }),
+        ]);
+        if (!active) return;
+        setCourseCategories(categories);
+        const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+        const categorizedCourses = availableCourses.map((course) => {
+          const categoryId = String(course.raw?.category_id ?? "");
+          const categoryName = categoryNames.get(categoryId);
+          return categoryName ? { ...course, category: categoryName } : course;
+        });
+        let failedCourseStats = false;
+        const coursesWithStats = await Promise.all(
+          categorizedCourses.map(async (course) => {
+            if (!course.id || (course.lessons > 0 && course.duration)) return course;
+            try {
+              const stats = await getCourseCatalogStats(course.id);
+              const lessonCount = course.lessons > 0 ? course.lessons : stats.lessonCount;
+              return {
+                ...course,
+                lessons: lessonCount,
+                duration: course.duration || stats.duration,
+                raw: { ...course.raw, total_lessons: lessonCount },
+              };
+            } catch (cause) {
+              failedCourseStats = true;
+              console.error(`Could not load lesson details for course ${course.id}:`, cause);
+              return course;
+            }
+          }),
+        );
+        if (!active) return;
+        setCourses(coursesWithStats);
+        if (failedCourseStats)
+          setCourseStatsError("Some course lesson details could not be loaded.");
+        setSavedSlugs(new Set(getLocalWishlistCourses().map((course) => course.slug)));
+        try {
+          const enrollments = await getMyEnrollments(availableCourses);
+          if (active) {
+            setEnrolledSlugs(
+              new Set(
+                enrollments.flatMap((enrollment) =>
+                  enrollment.course ? [enrollment.course.slug] : [],
+                ),
+              ),
+            );
+          }
+        } catch (cause) {
+          if (active)
+            setError(cause instanceof Error ? cause.message : "Could not load your enrollments.");
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load courses.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadCourses();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Filter and sort courses
   useEffect(() => {
-    let filtered = [...demoCourses];
+    let filtered = [...courses];
 
     // Search filter
     if (q) {
       const query = q.toLowerCase();
-      filtered = filtered.filter(c => 
-        c.title?.toLowerCase().includes(query) ||
-        c.instructor?.toLowerCase().includes(query) ||
-        c.category?.toLowerCase().includes(query) ||
-        c.description?.toLowerCase().includes(query)
+      filtered = filtered.filter(
+        (c) =>
+          c.title?.toLowerCase().includes(query) ||
+          c.instructor?.toLowerCase().includes(query) ||
+          c.category?.toLowerCase().includes(query) ||
+          c.description?.toLowerCase().includes(query),
       );
     }
 
     // Category filter
     if (cat !== "All") {
-      filtered = filtered.filter(c => 
-        c.category?.toLowerCase().includes(cat.toLowerCase())
-      );
+      const selectedCategory = courseCategories.find((category) => category.name === cat);
+      filtered = filtered.filter((course) => {
+        const categoryId = String(course.raw?.category_id ?? "");
+        return (
+          course.category?.toLowerCase() === cat.toLowerCase() ||
+          Boolean(selectedCategory && categoryId === selectedCategory.id)
+        );
+      });
     }
 
     // Level filter
     if (level !== "Any level") {
-      filtered = filtered.filter(c => 
-        c.level?.toLowerCase() === level.toLowerCase()
-      );
+      filtered = filtered.filter((c) => c.level?.toLowerCase() === level.toLowerCase());
     }
 
     // Sort
     switch (sortBy) {
-      case "Most popular":
-        filtered.sort((a, b) => (b.students || 0) - (a.students || 0));
-        break;
-      case "Highest rated":
-        filtered.sort((a, b) => (b.rating || 0) - (a.rating || 0));
-        break;
       case "Newest":
-        // If we had a date field, we'd sort by it
+        filtered.sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""));
         break;
-      case "Most students":
-        filtered.sort((a, b) => (b.students || 0) - (a.students || 0));
+      case "Title A-Z":
+        filtered.sort((a, b) => a.title.localeCompare(b.title));
         break;
       default:
         break;
     }
 
     setFilteredCourses(filtered);
-  }, [q, cat, level, sortBy]);
+  }, [courses, q, cat, level, sortBy]);
 
   const clearFilters = () => {
     setQ("");
     setCat("All");
     setLevel("Any level");
-    setSortBy("Most popular");
+    setSortBy("Newest");
   };
 
   const hasActiveFilters = q || cat !== "All" || level !== "Any level";
-  const myCourses = filteredCourses.filter((course) => DEMO_ENROLLED_SLUGS.has(course.slug));
+  const categories = ["All", ...new Set(courseCategories.map((category) => category.name))];
+  const myCourses = filteredCourses.filter((course) => enrolledSlugs.has(course.slug));
   const savedCourses = filteredCourses.filter((course) => savedSlugs.has(course.slug));
   const recommendedCourses = filteredCourses
-    .filter((course) => !DEMO_ENROLLED_SLUGS.has(course.slug))
+    .filter((course) => !enrolledSlugs.has(course.slug))
     .sort((a, b) => b.rating - a.rating || b.students - a.students)
     .slice(0, 3);
-  const visibleCourses = activeTab === "my-courses"
-    ? myCourses
-    : activeTab === "saved"
-      ? savedCourses
-      : activeTab === "recommended"
-        ? recommendedCourses
-        : filteredCourses;
+  const visibleCourses =
+    activeTab === "my-courses"
+      ? myCourses
+      : activeTab === "saved"
+        ? savedCourses
+        : activeTab === "recommended"
+          ? recommendedCourses
+          : filteredCourses;
   const toggleSaved = (slug: string) => {
+    const course = courses.find((item) => item.slug === slug);
+    if (!course) return;
+    toggleLocalWishlist(course);
     setSavedSlugs((current) => {
       const next = new Set(current);
       if (next.has(slug)) next.delete(slug);
@@ -118,14 +218,20 @@ function Explore() {
     });
   };
 
+  if (loading) {
+    return <StudentCoursesSkeleton />;
+  }
+
   return (
-    <div className="space-y-4 sm:space-y-6 lg:space-y-8 p-3 sm:p-4 md:p-6 lg:p-8 max-w-7xl mx-auto">
+    <div className="mx-auto max-w-[1600px] space-y-4 p-3 sm:space-y-6 sm:px-4 md:px-6 lg:px-8 lg:py-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
         <div>
-          <h2 className="text-xl sm:text-2xl md:text-3xl font-bold text-foreground">Explore courses</h2>
+          <h2 className="text-xl sm:text-2xl md:text-3xl font-bold text-foreground">
+            Explore courses
+          </h2>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Browse {demoCourses.length} courses taught by industry experts
+            Browse {courses.length} courses taught by industry experts
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -137,6 +243,14 @@ function Explore() {
 
       {/* Search and Filters */}
       <div className="rounded-xl border border-border bg-card p-3 shadow-sm sm:rounded-2xl sm:p-4 md:p-5">
+        {categoryError && (
+          <p
+            role="alert"
+            className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+          >
+            {categoryError}
+          </p>
+        )}
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -160,17 +274,17 @@ function Explore() {
               </button>
             )}
           </div>
-          
+
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-            <FilterMenu 
+            <FilterMenu
               fullWidth
-              label={level} 
-              options={levels} 
-              onChange={setLevel} 
+              label={level}
+              options={levels}
+              onChange={setLevel}
               icon={<ChevronDown className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
             />
-            
-            <button 
+
+            <button
               onClick={() => setShowFilters(!showFilters)}
               aria-expanded={showFilters}
               aria-controls="course-category-filters"
@@ -184,7 +298,10 @@ function Explore() {
 
         {/* Category Filters */}
         {showFilters && (
-          <div id="course-category-filters" className="mt-3 flex max-w-full gap-2 overflow-x-auto pb-1 sm:mt-4 sm:flex-wrap sm:overflow-visible">
+          <div
+            id="course-category-filters"
+            className="mt-3 flex max-w-full gap-2 overflow-x-auto pb-1 sm:mt-4 sm:flex-wrap sm:overflow-visible"
+          >
             {categories.map((c) => (
               <button
                 key={c}
@@ -229,7 +346,7 @@ function Explore() {
                 </button>
               </span>
             )}
-            <button 
+            <button
               onClick={clearFilters}
               className="text-[10px] text-muted-foreground hover:text-foreground sm:text-xs"
             >
@@ -240,12 +357,20 @@ function Explore() {
       </div>
 
       {/* Course tabs */}
-      <div className="mx-auto flex max-w-[1000px] items-center justify-start gap-5 overflow-x-auto border-b border-border sm:justify-center sm:gap-10 lg:gap-12" role="tablist" aria-label="Course collections">
+      <div
+        className="mx-auto flex max-w-[1000px] items-center justify-start gap-5 overflow-x-auto border-b border-border sm:justify-center sm:gap-10 lg:gap-12"
+        role="tablist"
+        aria-label="Course collections"
+      >
         {[
           { id: "my-courses" as const, label: "My Courses", count: myCourses.length },
           { id: "all" as const, label: "All Courses", count: filteredCourses.length },
           { id: "saved" as const, label: "Saved Courses", count: savedCourses.length },
-          { id: "recommended" as const, label: "Recommended Courses", count: recommendedCourses.length },
+          {
+            id: "recommended" as const,
+            label: "Recommended Courses",
+            count: recommendedCourses.length,
+          },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -271,17 +396,41 @@ function Explore() {
         </p>
         <div className="flex items-center gap-2">
           <span className="text-[10px] text-muted-foreground sm:text-xs">Sort by</span>
-          <FilterMenu 
-            label={sortBy} 
-            options={sortOptions} 
+          <FilterMenu
+            label={sortBy}
+            options={sortOptions}
             onChange={setSortBy}
             icon={<ChevronDown className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
           />
         </div>
       </div>
 
+      {courseStatsError && (
+        <p
+          role="status"
+          className="rounded-xl border border-border bg-card p-3 text-sm text-muted-foreground"
+        >
+          {courseStatsError}
+        </p>
+      )}
+
       {/* Course Grid */}
-      {visibleCourses.length === 0 ? (
+      {error && courses.length > 0 && (
+        <p
+          role="alert"
+          className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+      {error && courses.length === 0 ? (
+        <p
+          role="alert"
+          className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+        >
+          {error}
+        </p>
+      ) : visibleCourses.length === 0 ? (
         <div className="text-center py-12 sm:py-16 md:py-20">
           <Search className="mx-auto mb-3 h-12 w-12 text-muted-foreground sm:h-16 sm:w-16" />
           <p className="font-medium text-foreground">
@@ -293,8 +442,10 @@ function Explore() {
                   ? "No recommended courses match these filters"
                   : "No courses found"}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground sm:text-sm">Try adjusting your search or filters</p>
-          <button 
+          <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
+            Try adjusting your search or filters
+          </p>
+          <button
             onClick={clearFilters}
             className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary-dark"
           >
@@ -302,12 +453,12 @@ function Explore() {
           </button>
         </div>
       ) : (
-        <div className="mx-auto grid max-w-[1080px] grid-cols-2 gap-3 px-1 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid w-full grid-cols-1 gap-3 px-1 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
           {visibleCourses.map((course) => (
-            <CourseCard 
-              key={course.id} 
-              course={course} 
-              isEnrolled={DEMO_ENROLLED_SLUGS.has(course.slug)}
+            <CourseCard
+              key={course.id}
+              course={course}
+              isEnrolled={enrolledSlugs.has(course.slug)}
               isSaved={savedSlugs.has(course.slug)}
               onToggleSaved={toggleSaved}
             />
@@ -319,15 +470,15 @@ function Explore() {
 }
 
 // Filter Menu Component
-function FilterMenu({ 
-  label, 
-  options, 
+function FilterMenu({
+  label,
+  options,
   onChange,
   icon,
   fullWidth = false,
-}: { 
-  label: string; 
-  options: string[]; 
+}: {
+  label: string;
+  options: string[];
   onChange: (v: string) => void;
   icon?: React.ReactNode;
   fullWidth?: boolean;
@@ -336,8 +487,8 @@ function FilterMenu({
 
   return (
     <div className={`relative ${fullWidth ? "w-full sm:w-auto" : ""}`}>
-      <button 
-        onClick={() => setOpen(!open)} 
+      <button
+        onClick={() => setOpen(!open)}
         className={`inline-flex items-center justify-between gap-1.5 rounded-xl border border-border bg-background px-3 py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary active:scale-95 touch-manipulation sm:gap-2 sm:px-4 sm:py-3 sm:text-sm sm:min-w-[120px] ${
           fullWidth ? "w-full sm:w-auto" : ""
         }`}
@@ -345,7 +496,7 @@ function FilterMenu({
         <span className="truncate">{label}</span>
         {icon || <ChevronDown className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
       </button>
-      
+
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
@@ -353,9 +504,9 @@ function FilterMenu({
             {options.map((o) => (
               <button
                 key={o}
-                onClick={() => { 
-                  onChange(o); 
-                  setOpen(false); 
+                onClick={() => {
+                  onChange(o);
+                  setOpen(false);
                 }}
                 className={`block w-full px-3 py-2 text-left text-xs transition-colors hover:bg-secondary sm:px-4 sm:py-2.5 sm:text-sm ${
                   o === label ? "bg-secondary font-medium text-primary" : "text-foreground"
@@ -372,38 +523,57 @@ function FilterMenu({
 }
 
 // Course Card Component
-function CourseCard({ 
-  course, 
+function CourseCard({
+  course,
   isEnrolled,
   isSaved,
   onToggleSaved,
-}: { 
-  course: Course; 
+}: {
+  course: Course;
   isEnrolled: boolean;
   isSaved: boolean;
   onToggleSaved: (slug: string) => void;
 }) {
+  const studentCount =
+    readCourseMetric(course, [
+      "total_students",
+      "students",
+      "students_enrolled",
+      "enrollment_count",
+    ]) ?? (course.students > 0 ? course.students : undefined);
+  const lessonCount =
+    readCourseMetric(course, ["total_lessons", "lesson_count", "lessons_count"]) ??
+    (course.lessons > 0 ? course.lessons : undefined);
+
   return (
     <article className="group flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-border bg-card transition-all hover:-translate-y-0.5 hover:shadow-hover">
       <div className="relative h-[105px] shrink-0 overflow-hidden bg-secondary sm:h-[140px]">
         <CourseThumb
           variant={course.image}
           color={course.color}
+          thumbnail={course.thumbnail}
           title={course.title}
           className="h-full transition-transform duration-200 group-hover:scale-[1.02]"
         />
         <button
           type="button"
           onClick={() => onToggleSaved(course.slug)}
-          aria-label={isSaved ? `Remove ${course.title} from saved courses` : `Save ${course.title}`}
+          aria-label={
+            isSaved ? `Remove ${course.title} from saved courses` : `Save ${course.title}`
+          }
           aria-pressed={isSaved}
           className="absolute right-2.5 top-2.5 z-10 grid h-[30px] w-[30px] place-items-center rounded-full border-2 border-white bg-primary text-primary-foreground shadow-sm transition hover:scale-105"
         >
-          {isSaved
-            ? <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            : <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />}
+          {isSaved ? (
+            <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
         </button>
-        <span className="absolute bottom-2.5 left-2.5 z-[2] rounded px-2.5 py-1 text-[10px] font-semibold tracking-wide text-primary-foreground shadow-sm" style={{ backgroundColor: "var(--primary-dark)" }}>
+        <span
+          className="absolute bottom-2.5 left-2.5 z-[2] rounded px-2.5 py-1 text-[10px] font-semibold tracking-wide text-primary-foreground shadow-sm"
+          style={{ backgroundColor: "var(--primary-dark)" }}
+        >
           {course.level}
         </span>
       </div>
@@ -417,20 +587,27 @@ function CourseCard({
             {course.category}
           </span>
         </div>
-        <p className="mb-3 truncate text-[10px] text-muted-foreground sm:text-[11px]">Instructor: {course.instructor}</p>
+        <p className="mb-3 truncate text-[10px] text-muted-foreground sm:text-[11px]">
+          Instructor: {course.instructor}
+        </p>
 
         <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-medium text-muted-foreground sm:gap-3 sm:text-[11px]">
           <span className="inline-flex items-center gap-1">
             <Users className="h-3 w-3 text-primary sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-            {new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(course.students)}
+            {studentCount !== undefined
+              ? new Intl.NumberFormat("en", {
+                  notation: "compact",
+                  maximumFractionDigits: 1,
+                }).format(studentCount)
+              : "—"}
           </span>
           <span className="inline-flex items-center gap-1">
             <Play className="h-3 w-3 text-teal-500" aria-hidden="true" />
-            {course.lessons} Lessons
+            {lessonCount !== undefined ? `${lessonCount} Lessons` : "Lessons —"}
           </span>
-          <span className="hidden items-center gap-1 sm:inline-flex">
+          <span className="inline-flex items-center gap-1">
             <Clock className="h-3 w-3" aria-hidden="true" />
-            {course.duration}
+            {course.duration || "Time unavailable"}
           </span>
         </div>
 
@@ -438,11 +615,11 @@ function CourseCard({
           <span className="text-[13px] font-semibold text-foreground">{course.price}</span>
           {isEnrolled ? (
             <Link
-              to="/student/study/$slug"
+              to="/student/course/$slug"
               params={{ slug: course.slug }}
               className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-2 text-[10px] font-semibold text-primary-foreground transition-colors hover:bg-primary-dark sm:gap-1.5 sm:px-3 sm:text-xs"
             >
-              Continue
+              View course
             </Link>
           ) : (
             <Link
@@ -457,6 +634,16 @@ function CourseCard({
       </div>
     </article>
   );
+}
+
+function readCourseMetric(course: Course, fields: string[]): number | undefined {
+  for (const field of fields) {
+    const value = course.raw?.[field];
+    if (value === null || value === undefined || value === "") continue;
+    const numericValue = Number(value);
+    if (Number.isFinite(numericValue)) return numericValue;
+  }
+  return undefined;
 }
 
 export default Explore;

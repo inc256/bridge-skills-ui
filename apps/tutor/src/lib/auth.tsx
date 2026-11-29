@@ -1,6 +1,13 @@
 // apps/tutor/src/lib/auth.tsx
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
-import { clearStoredSession, getProfile, getStoredSession, isAccessTokenExpired, login as apiLogin, logout as apiLogout } from "./api";
+import {
+  clearStoredSession,
+  getProfile,
+  getStoredSession,
+  isAccessTokenExpired,
+  login as apiLogin,
+  logout as apiLogout,
+} from "./api";
 
 export interface User {
   id?: string;
@@ -8,7 +15,9 @@ export interface User {
   email?: string;
   first_name?: string;
   last_name?: string;
+  second_name?: string;
   full_name?: string;
+  country?: string;
   role?: string;
   avatar?: string;
   bio?: string;
@@ -42,6 +51,11 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function canAccessTutorPortal(role: string | undefined) {
+  const normalizedRole = role?.toLowerCase();
+  return normalizedRole === "tutor" || normalizedRole === "admin";
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -58,9 +72,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       try {
         const profile = await getProfile();
-        setUser(profile);
+        if (canAccessTutorPortal(profile?.role)) {
+          setUser(profile);
+        } else {
+          clearStoredSession();
+          setUser(null);
+        }
       } catch (error) {
-        console.error('Failed to load user profile:', error);
+        console.error("Failed to load user profile:", error);
         setUser(null);
       } finally {
         setIsLoading(false);
@@ -76,6 +95,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!profile) {
         throw new Error("Sign-in succeeded, but your tutor profile could not be loaded.");
       }
+      if (!canAccessTutorPortal(profile.role)) {
+        throw new Error(
+          "This account does not have Tutor access. Sign up through the Tutor portal to create a Tutor account.",
+        );
+      }
       setUser(profile);
     } catch (error) {
       clearStoredSession();
@@ -89,7 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await apiLogout();
     setUser(null);
     // Force reload to clear all state
-    window.location.href = '/tutor';
+    window.location.href = "/tutor";
   };
 
   return (
@@ -111,7 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 export function useAuth() {
   const context = useContext(AuthContext);
   if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
+    throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
 }

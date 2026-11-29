@@ -7,8 +7,6 @@ import {
   ChevronDown, ChevronUp, Download, Printer
 } from "lucide-react";
 import { useEffect, useState, useCallback } from "react";
-// Import the authenticated apiRequest from lib/api
-import { apiRequest } from "@/lib/api";
 
 export const Route = createFileRoute("/admin/auditlogs")({
   component: AdminAuditLogs,
@@ -30,18 +28,8 @@ interface AuditLog {
 
 // ===================== API FUNCTIONS =====================
 
-async function getAuditLogs(params: { search?: string; limit?: number } = {}): Promise<AuditLog[]> {
-  try {
-    const query = new URLSearchParams();
-    if (params.search) query.append('search', params.search);
-    if (params.limit) query.append('limit', String(params.limit));
-    const url = `/audit/logs/${query.toString() ? `?${query.toString()}` : ''}`;
-    const data = await apiRequest<any>(url);
-    return data?.results || data || [];
-  } catch (error) {
-    console.error('Error fetching audit logs:', error);
-    return [];
-  }
+async function getAuditLogs(): Promise<AuditLog[]> {
+  return [];
 }
 
 // ===================== COMPONENTS =====================
@@ -186,7 +174,7 @@ function AdminAuditLogs() {
     setBusy(true);
     setError(null);
     try {
-      const results = await getAuditLogs({ limit: 100 });
+      const results = await getAuditLogs();
       if (results.length > 0) {
         setLogs(results);
       } else {
@@ -301,6 +289,9 @@ function AdminAuditLogs() {
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5 sm:mt-1">
             Track every significant action on the platform
           </p>
+          <span className="mt-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+            Preview data · audit logs are not exposed by the current API
+          </span>
         </div>
         <div className="flex gap-2 sm:gap-3">
           <button 

@@ -1,5 +1,4 @@
-const SUPABASE_MEDIA_URL = "https://xcxuhqghaddopvzhapgw.supabase.co/storage/v1/object/public/media";
-const SUPABASE_THUMBNAIL_PREFIX = `${SUPABASE_MEDIA_URL}/courses/thumbnails/`;
+const SUPABASE_THUMBNAIL_PREFIX = "https://fsncymdbnxvcmnogzixt.supabase.co/storage/v1/object/public/Course_Thumbnails/courses/thumbnails/";
 
 export function resolveCourseThumbnail(value?: string | null) {
   const thumbnail = typeof value === "string" ? value.trim() : "";

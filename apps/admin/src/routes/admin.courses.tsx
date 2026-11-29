@@ -1,12 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
-import { 
-  Check, Archive, Star, MoreHorizontal, Plus, Search, Edit2, Trash2, RefreshCw, X, BookOpen,
-  Users, Award, Clock, TrendingUp, Filter, Eye, EyeOff,
-  Tag, DollarSign, GraduationCap, Layers, Calendar, AlertCircle
-} from "lucide-react";
+import { Check, MoreHorizontal, Plus, Search, Edit2, RefreshCw, X, BookOpen, DollarSign } from "lucide-react";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { apiRequest as sharedApiRequest, getCategories } from "@/lib/api";
+import { CourseThumb } from "@/components/course-thumb";
 
 export const Route = createFileRoute("/admin/courses")({
   component: AdminCourses,
@@ -27,20 +24,48 @@ interface Course {
   instructor: string;
   category: string;
   category_id: string;
-  language?: string;
-  level: 'beginner' | 'intermediate' | 'advanced';
-  status: 'draft' | 'published' | 'archived' | 'pending' | 'in_review';
-  pricing: 'free' | 'paid' | 'subscription';
+  level: 'Fundamental' | 'Intermediate' | 'Advanced';
+  status: 'draft' | 'published' | 'cancelled';
   price: string | number;
-  total_students: number;
-  total_lessons: number;
-  avg_rating: number;
-  is_featured: boolean;
+  currency: string | null;
+  summary: string;
   description: string;
-  subtitle: string;
-  has_certificate: boolean;
   created_at: string;
   updated_at: string;
+}
+
+function normalizeCourseLevel(value: unknown): Course['level'] {
+  const level = String(value || '').toLowerCase();
+  if (level === 'intermediate') return 'Intermediate';
+  if (level === 'advanced') return 'Advanced';
+  return 'Fundamental';
+}
+
+function normalizeCourseStatus(value: unknown): Course['status'] {
+  const status = String(value || '').toLowerCase();
+  if (status === 'published') return 'published';
+  if (status === 'cancelled') return 'cancelled';
+  return 'draft';
+}
+
+function mapApiCourse(course: any, categories: Category[]): Course {
+  const categoryId = course.category_id || course.category?.id || '';
+  return {
+    id: course.id || '',
+    slug: course.slug || '',
+    title: course.title || 'Untitled',
+    instructor: course.instructor?.full_name || course.instructor_name || '—',
+    category_id: categoryId,
+    category: course.category?.name || course.category_name || categories.find(category => category.id === categoryId)?.name || 'General',
+    level: normalizeCourseLevel(course.level),
+    status: normalizeCourseStatus(course.status),
+    currency: course.currency || null,
+    price: Number(course.price || 0),
+    summary: course.summary || '',
+    description: course.description || '',
+    created_at: course.created_at || '',
+    updated_at: course.updated_at || '',
+  };
 }
 
 interface Toast {
@@ -51,15 +76,13 @@ interface Toast {
 interface CourseForm {
   title: string;
   slug: string;
-  subtitle: string;
+  summary: string;
   description: string;
-  level: 'beginner' | 'intermediate' | 'advanced';
-  pricing: 'free' | 'paid' | 'subscription';
+  level: 'Fundamental' | 'Intermediate' | 'Advanced';
+  status: 'Draft' | 'Published' | 'Cancelled';
   price: string;
-  language: string;
-  status: 'draft' | 'published' | 'archived' | 'pending';
-  has_certificate: boolean;
-  category: string;
+  currency: string;
+  category_id: string;
 }
 
 // ===================== API FUNCTIONS =====================
@@ -69,33 +92,22 @@ async function apiRequest<T = any>(path: string, options: RequestInit = {}): Pro
 }
 
 async function getFullCourses(): Promise<Course[]> {
-  try {
-    const data = await apiRequest<any>('/courses/');
-    const list = Array.isArray(data) ? data : data?.results ?? [];
-    return list;
-  } catch (error) {
-    console.error('Error fetching courses:', error);
-    return [];
-  }
+  const data = await apiRequest<any>('/courses/');
+  const list = Array.isArray(data) ? data : data?.results ?? [];
+  return list;
 }
 
-async function createCourse(data: any): Promise<Course> {
-  return apiRequest<Course>('/courses/create/', {
+async function createCourse(data: Record<string, unknown>): Promise<Record<string, unknown> & { course?: Record<string, unknown> }> {
+  return apiRequest<Record<string, unknown> & { course?: Record<string, unknown> }>('/courses/', {
     method: 'POST',
     body: JSON.stringify(data)
   });
 }
 
-async function updateCourse(slug: string, data: any): Promise<Course> {
-  return apiRequest<Course>(`/courses/${slug}/`, {
+async function updateCourse(id: string, data: Record<string, unknown>): Promise<Course> {
+  return apiRequest<Course>(`/courses/${id}/`, {
     method: 'PATCH',
     body: JSON.stringify(data)
-  });
-}
-
-async function deleteCourse(slug: string): Promise<void> {
-  return apiRequest<void>(`/courses/${slug}/`, {
-    method: 'DELETE'
   });
 }
 
@@ -164,8 +176,8 @@ function AdminCourses() {
   const [total, setTotal] = useState(0);
   const [cats, setCats] = useState<Category[]>([]);
   const [busy, setBusy] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<string>('All');
   const [toast, setToast] = useState<Toast | null>(null);
   const [modal, setModal] = useState<'add' | 'edit' | null>(null);
   const [active, setActive] = useState<Course | null>(null);
@@ -175,15 +187,13 @@ function AdminCourses() {
   const [form, setForm] = useState<CourseForm>({
     title: '',
     slug: '',
-    subtitle: '',
+    summary: '',
     description: '',
-    level: 'beginner',
-    pricing: 'free',
+    level: 'Fundamental',
+    status: 'Draft',
     price: '0',
-    language: 'English',
-    status: 'draft',
-    has_certificate: false,
-    category: ''
+    currency: '',
+    category_id: ''
   });
 
   const showToast = (msg: string, ok: boolean = true) => {
@@ -193,37 +203,18 @@ function AdminCourses() {
 
   const loadData = useCallback(() => {
     setBusy(true);
+    setLoadError(null);
     Promise.all([
       getFullCourses(),
       getCategories(),
     ]).then(([coursesData, categoriesData]) => {
-      const enrichedCourses = (coursesData || []).map((c: any) => ({
-        id: c.id || c.slug,
-        slug: c.slug,
-        title: c.title || 'Untitled',
-        instructor: c.instructor?.full_name || c.instructor || '—',
-        category: c.category?.name || c.category || 'General',
-        category_id: c.category?.id || '',
-        level: c.level || 'beginner',
-        status: c.status || 'draft',
-        pricing: c.pricing || 'free',
-        price: c.price || '0',
-        total_students: c.total_students || c.students || 0,
-        total_lessons: c.total_lessons || 0,
-        avg_rating: c.avg_rating || 0,
-        is_featured: c.is_featured || false,
-        description: c.description || '',
-        subtitle: c.subtitle || '',
-        has_certificate: c.has_certificate || false,
-        created_at: c.created_at,
-        updated_at: c.updated_at
-      }));
+      const enrichedCourses = (coursesData || []).map((course: any) => mapApiCourse(course, categoriesData));
       setCourses(enrichedCourses);
       setTotal(enrichedCourses.length);
       setCats(categoriesData || []);
     }).catch((err) => {
       console.error('Load error:', err);
-      showToast('Failed to load courses', false);
+      setLoadError(err instanceof Error ? err.message : 'Failed to load courses');
     })
       .finally(() => setBusy(false));
   }, []);
@@ -247,15 +238,13 @@ function AdminCourses() {
     setForm({
       title: '',
       slug: '',
-      subtitle: '',
+      summary: '',
       description: '',
-      level: 'beginner',
-      pricing: 'free',
+      level: 'Fundamental',
+      status: 'Draft',
       price: '0',
-      language: 'English',
-      status: 'draft',
-      has_certificate: false,
-      category: ''
+      currency: '',
+      category_id: ''
     });
     setActive(null);
     setModal('add');
@@ -266,23 +255,25 @@ function AdminCourses() {
     setForm({
       title: course.title || '',
       slug: course.slug || '',
-      subtitle: course.subtitle || '',
+      summary: course.summary || '',
       description: course.description || '',
-      level: course.level || 'beginner',
-      pricing: course.pricing || 'free',
+      level: course.level || 'Fundamental',
+      status: course.status === 'published' ? 'Published' : course.status === 'cancelled' ? 'Cancelled' : 'Draft',
       price: course.price?.toString() || '0',
-      language: course.language || 'English',
-      status: course.status === 'in_review' ? 'draft' : course.status || 'draft',
-      has_certificate: course.has_certificate || false,
-      category: course.category_id || ''
+      currency: course.currency || '',
+      category_id: course.category_id || ''
     });
     setModal('edit');
     setOpenDropdown(null);
   };
 
   const saveCourse = async () => {
-    if (!form.title.trim()) {
-      showToast('Title is required', false);
+    if (!form.title.trim() || !form.summary.trim() || !form.description.trim()) {
+      showToast('Title, summary, and description are required', false);
+      return;
+    }
+    if (!Number.isInteger(Number(form.price)) || Number(form.price) < 0) {
+      showToast('Price must be a non-negative whole number', false);
       return;
     }
     setSaving(true);
@@ -290,44 +281,39 @@ function AdminCourses() {
       const payload = {
         title: form.title,
         slug: form.slug || form.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
-        subtitle: form.subtitle,
+        summary: form.summary,
         description: form.description,
         level: form.level,
-        pricing: form.pricing,
-        price: parseFloat(form.price || '0'),
-        language: form.language,
+        price: Math.max(0, Math.trunc(Number(form.price || '0'))),
+        currency: form.currency || null,
         status: form.status,
-        has_certificate: form.has_certificate,
-        category: form.category || undefined
+        category_id: form.category_id || null
       };
 
       if (modal === 'add') {
-        await createCourse(payload);
-        showToast('Course created successfully! 🎉');
+        const response = await createCourse(payload);
+        const created = response?.course ?? response;
+        if (created?.id) {
+          const mappedCourse = mapApiCourse(created, cats);
+          setCourses(current => [mappedCourse, ...current.filter(course => course.id !== mappedCourse.id)]);
+        } else {
+          loadData();
+        }
+        showToast(form.status === 'Draft'
+          ? 'Draft created. Drafts are not returned by the course list API.'
+          : 'Course created successfully!');
       } else if (active) {
-        await updateCourse(active.slug, payload);
+        await updateCourse(active.id, payload);
         showToast('Course updated successfully! ✅');
+        loadData();
       }
       setModal(null);
-      loadData();
     } catch (ex: any) {
       console.error('Save error:', ex);
       showToast(ex.message || 'Failed to save course', false);
     } finally {
       setSaving(false);
     }
-  };
-
-  const deleteCourseHandler = async (course: Course) => {
-    if (!window.confirm(`Delete "${course.title}"? This cannot be undone.`)) return;
-    try {
-      await deleteCourse(course.slug);
-      showToast('Course deleted successfully');
-      loadData();
-    } catch {
-      showToast('Failed to delete course', false);
-    }
-    setOpenDropdown(null);
   };
 
   const handleAction = async (action: string, course: Course) => {
@@ -337,39 +323,9 @@ function AdminCourses() {
       case 'edit':
         openEditModal(course);
         return;
-      case 'delete':
-        await deleteCourseHandler(course);
-        return;
-      case 'feature':
-        try {
-          await updateCourse(course.slug, { is_featured: true });
-          showToast(`"${course.title}" featured! ⭐`);
-          loadData();
-        } catch (err) {
-          showToast('Failed to feature course', false);
-        }
-        return;
-      case 'unfeature':
-        try {
-          await updateCourse(course.slug, { is_featured: false });
-          showToast(`"${course.title}" unfeatured`);
-          loadData();
-        } catch (err) {
-          showToast('Failed to unfeature course', false);
-        }
-        return;
-      case 'approve':
-        try {
-          await updateCourse(course.slug, { status: 'published' });
-          showToast(`"${course.title}" approved! ✅`);
-          loadData();
-        } catch (err) {
-          showToast('Failed to approve course', false);
-        }
-        return;
       case 'publish':
         try {
-          await updateCourse(course.slug, { status: 'published' });
+          await updateCourse(course.id, { status: 'Published' });
           showToast(`"${course.title}" published! 🚀`);
           loadData();
         } catch (err) {
@@ -378,8 +334,8 @@ function AdminCourses() {
         return;
       case 'archive':
         try {
-          await updateCourse(course.slug, { status: 'archived' });
-          showToast(`"${course.title}" archived`);
+          await updateCourse(course.id, { status: 'Cancelled' });
+          showToast(`"${course.title}" cancelled`);
           loadData();
         } catch (err) {
           showToast('Failed to archive course', false);
@@ -405,9 +361,7 @@ function AdminCourses() {
     const statusMap: Record<string, { bg: string; text: string; dot: string }> = {
       'published': { bg: 'bg-green-100 dark:bg-green-900/30', text: 'text-green-700 dark:text-green-400', dot: 'bg-green-500' },
       'draft': { bg: 'bg-yellow-100 dark:bg-yellow-900/30', text: 'text-yellow-700 dark:text-yellow-400', dot: 'bg-yellow-500' },
-      'archived': { bg: 'bg-gray-100 dark:bg-gray-700', text: 'text-gray-700 dark:text-gray-400', dot: 'bg-gray-500' },
-      'pending': { bg: 'bg-orange-100 dark:bg-orange-900/30', text: 'text-orange-700 dark:text-orange-400', dot: 'bg-orange-500' },
-      'in_review': { bg: 'bg-purple-100 dark:bg-purple-900/30', text: 'text-purple-700 dark:text-purple-400', dot: 'bg-purple-500' }
+      'cancelled': { bg: 'bg-gray-100 dark:bg-gray-700', text: 'text-gray-700 dark:text-gray-400', dot: 'bg-gray-500' },
     };
     return statusMap[status] || statusMap['draft'];
   };
@@ -416,40 +370,22 @@ function AdminCourses() {
     const map: Record<string, string> = {
       'published': 'Published',
       'draft': 'Draft',
-      'archived': 'Archived',
-      'pending': 'Pending',
-      'in_review': 'In Review'
+      'cancelled': 'Cancelled',
     };
     return map[status] || status || 'Draft';
   };
 
   const getLevelLabel = (level: string) => {
-    const map: Record<string, string> = {
-      'beginner': 'Beginner',
-      'intermediate': 'Intermediate',
-      'advanced': 'Advanced'
-    };
-    return map[level] || level || 'Beginner';
+    return level || 'Fundamental';
   };
 
   // Calculate stats
   const totalCourses = courses.length;
   const publishedCourses = courses.filter(c => c.status === 'published').length;
-  const pendingCourses = courses.filter(c => c.status === 'pending' || c.status === 'in_review').length;
-  const featuredCourses = courses.filter(c => c.is_featured).length;
-  const totalStudents = courses.reduce((sum, c) => sum + (c.total_students || 0), 0);
+  const paidCourses = courses.filter(c => Number(c.price) > 0).length;
+  const freeCourses = totalCourses - paidCourses;
 
-  // Filter and search
-  const filteredCourses = courses.filter(c => {
-    if (filter === 'All') return true;
-    if (filter === 'Pending review') return c.status === 'pending' || c.status === 'in_review';
-    if (filter === 'Published') return c.status === 'published';
-    if (filter === 'Featured') return c.is_featured;
-    if (filter === 'Archived') return c.status === 'archived';
-    return true;
-  });
-
-  const searchedCourses = filteredCourses.filter(c => {
+  const searchedCourses = courses.filter(c => {
     if (!search) return true;
     const term = search.toLowerCase();
     return (c.title || '').toLowerCase().includes(term) ||
@@ -483,6 +419,21 @@ function AdminCourses() {
         </div>
       )}
 
+      {loadError && (
+        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300 sm:flex-row sm:items-center sm:justify-between">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            disabled={busy}
+            className="inline-flex items-center gap-2 self-start rounded-lg border border-red-300 px-3 py-1.5 font-medium hover:bg-red-100 disabled:opacity-60 dark:border-red-700 dark:hover:bg-red-900/40 sm:self-auto"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-3 pt-2">
         <div>
@@ -494,7 +445,7 @@ function AdminCourses() {
             </span>
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5 sm:mt-1">
-            Manage content, publishing, and course settings
+            Manage course details, publishing, and pricing. The API list includes published courses only.
           </p>
         </div>
         <div className="flex gap-2 sm:gap-3 w-full xs:w-auto">
@@ -510,10 +461,10 @@ function AdminCourses() {
 
       {/* Stats Row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <StatCard icon={BookOpen} value={totalCourses} label="Total Courses" color="blue" iconColor="blue" />
-        <StatCard icon={Check} value={publishedCourses} label="Published" color="green" iconColor="green" />
-        <StatCard icon={Clock} value={pendingCourses} label="Pending Review" color="yellow" iconColor="yellow" />
-        <StatCard icon={Users} value={totalStudents.toLocaleString()} label="Total Students" color="purple" iconColor="purple" />
+        <StatCard icon={BookOpen} value={publishedCourses} label="Published Courses" color="blue" iconColor="blue" />
+        <StatCard icon={DollarSign} value={paidCourses} label="Paid" color="purple" iconColor="purple" />
+        <StatCard icon={BookOpen} value={freeCourses} label="Free" color="teal" iconColor="teal" />
+        <StatCard icon={BookOpen} value={cats.length} label="Categories" color="green" iconColor="green" />
       </div>
 
       {/* Search and Filters */}
@@ -537,21 +488,6 @@ function AdminCourses() {
               </button>
             )}
           </div>
-          <div className="flex gap-1.5 sm:gap-2 flex-wrap w-full sm:w-auto">
-            {["All", "Pending review", "Published", "Featured", "Archived"].map((f) => (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-medium transition-colors flex-1 sm:flex-none ${
-                  filter === f 
-                    ? "bg-blue-600 text-white dark:bg-blue-500 shadow-sm" 
-                    : "border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
-                }`}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
 
@@ -573,9 +509,6 @@ function AdminCourses() {
                 <th className="text-left py-3 px-3 sm:py-4 sm:px-4 text-[10px] sm:text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden sm:table-cell">
                   Level
                 </th>
-                <th className="text-left py-3 px-3 sm:py-4 sm:px-4 text-[10px] sm:text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden lg:table-cell">
-                  Students
-                </th>
                 <th className="text-left py-3 px-3 sm:py-4 sm:px-4 text-[10px] sm:text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                   Status
                 </th>
@@ -590,7 +523,7 @@ function AdminCourses() {
             <tbody>
               {searchedCourses.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 sm:py-12 text-center">
+                  <td colSpan={6} className="py-8 sm:py-12 text-center">
                     <div className="flex flex-col items-center justify-center">
                       <BookOpen className="h-10 w-10 text-gray-300 dark:text-gray-600 mx-auto mb-3" />
                       <p className="text-sm text-gray-500 dark:text-gray-400">
@@ -605,23 +538,19 @@ function AdminCourses() {
               ) : (
                 searchedCourses.map((course) => {
                   const statusColors = getStatusColor(course.status);
-                  const isFeatured = course.is_featured;
                   
                   return (
                     <tr key={course.id} className="border-b border-gray-100 dark:border-gray-700/50 last:border-0 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors duration-150 group">
                       <td className="py-3 px-3 sm:py-4 sm:px-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-lg bg-gradient-to-br from-blue-500/10 to-purple-500/10 dark:from-blue-500/20 dark:to-purple-500/20 flex items-center justify-center shrink-0">
-                            <BookOpen className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-lg shrink-0 overflow-hidden">
+                            <CourseThumb variant="network" color="#dcebe4" className="h-full w-full rounded-lg" />
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">
                                 {course.title}
                               </p>
-                              {isFeatured && (
-                                <Star className="h-3.5 w-3.5 text-yellow-500 fill-yellow-500 flex-shrink-0" />
-                              )}
                             </div>
                             <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
                               {course.category || 'General'}
@@ -639,11 +568,6 @@ function AdminCourses() {
                           {getLevelLabel(course.level)}
                         </span>
                       </td>
-                      <td className="py-3 px-3 sm:py-4 sm:px-4 hidden lg:table-cell">
-                        <span className="text-sm text-gray-600 dark:text-gray-300">
-                          {(course.total_students || 0).toLocaleString()}
-                        </span>
-                      </td>
                       <td className="py-3 px-3 sm:py-4 sm:px-4">
                         <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] sm:text-xs font-medium ${statusColors.bg} ${statusColors.text}`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${statusColors.dot}`} />
@@ -652,11 +576,11 @@ function AdminCourses() {
                       </td>
                       <td className="py-3 px-3 sm:py-4 sm:px-4 hidden sm:table-cell">
                         <span className={`text-sm font-semibold ${
-                          course.pricing === 'free' 
+                          Number(course.price) <= 0
                             ? 'text-green-600 dark:text-green-400' 
                             : 'text-gray-700 dark:text-gray-300'
                         }`}>
-                          {course.pricing === 'free' ? 'FREE' : `UGX ${Number(course.price || 0).toLocaleString()}`}
+                          {Number(course.price) <= 0 ? 'FREE' : `${course.currency || ''} ${Number(course.price || 0).toLocaleString()}`.trim()}
                         </span>
                       </td>
                       <td className="py-3 px-3 sm:py-4 sm:px-4">
@@ -675,30 +599,7 @@ function AdminCourses() {
                               >
                                 <Edit2 className="h-4 w-4" /> Edit
                               </button>
-                              {course.is_featured ? (
-                                <button 
-                                  onClick={() => handleAction('unfeature', course)}
-                                  className="w-full flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-left"
-                                >
-                                  <Star className="h-4 w-4 text-yellow-500" /> Unfeature
-                                </button>
-                              ) : (
-                                <button 
-                                  onClick={() => handleAction('feature', course)}
-                                  className="w-full flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-left"
-                                >
-                                  <Star className="h-4 w-4" /> Feature
-                                </button>
-                              )}
-                              {(course.status === 'pending' || course.status === 'in_review') && (
-                                <button 
-                                  onClick={() => handleAction('approve', course)}
-                                  className="w-full flex items-center gap-2 px-4 py-2 text-sm text-green-600 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20 transition-colors text-left"
-                                >
-                                  <Check className="h-4 w-4" /> Approve
-                                </button>
-                              )}
-                              {course.status === 'draft' && (
+                              {course.status !== 'published' && course.status !== 'cancelled' && (
                                 <button 
                                   onClick={() => handleAction('publish', course)}
                                   className="w-full flex items-center gap-2 px-4 py-2 text-sm text-green-600 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20 transition-colors text-left"
@@ -706,21 +607,14 @@ function AdminCourses() {
                                   <Check className="h-4 w-4" /> Publish
                                 </button>
                               )}
-                              {course.status !== 'archived' && course.status !== 'published' && (
+                              {course.status !== 'cancelled' && (
                                 <button 
                                   onClick={() => handleAction('archive', course)}
                                   className="w-full flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-left"
                                 >
-                                  <Archive className="h-4 w-4" /> Archive
+                                  <X className="h-4 w-4" /> Cancel
                                 </button>
                               )}
-                              <div className="border-t border-gray-200 dark:border-gray-700 my-1"></div>
-                              <button 
-                                onClick={() => handleAction('delete', course)}
-                                className="w-full flex items-center gap-2 px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors text-left"
-                              >
-                                <Trash2 className="h-4 w-4" /> Delete
-                              </button>
                             </div>
                           )}
                         </div>
@@ -783,16 +677,16 @@ function AdminCourses() {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Subtitle</label>
-              <input 
-                value={form.subtitle} 
-                onChange={handleChange('subtitle')} 
-                placeholder="Short description"
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Summary <span className="text-red-500">*</span></label>
+              <textarea
+                value={form.summary}
+                onChange={handleChange('summary')}
+                rows={2}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all resize-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Description</label>
+              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Description <span className="text-red-500">*</span></label>
               <textarea 
                 value={form.description} 
                 onChange={handleChange('description')} 
@@ -808,8 +702,8 @@ function AdminCourses() {
                   onChange={handleChange('level')} 
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
                 >
-                  {['beginner', 'intermediate', 'advanced'].map(l => (
-                    <option key={l} value={l}>{l.charAt(0).toUpperCase() + l.slice(1)}</option>
+                  {['Fundamental', 'Intermediate', 'Advanced'].map(l => (
+                    <option key={l} value={l}>{l}</option>
                   ))}
                 </select>
               </div>
@@ -820,54 +714,48 @@ function AdminCourses() {
                   onChange={handleChange('status')} 
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
                 >
-                  {['draft', 'published', 'archived', 'pending'].map(s => (
-                    <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>
+                  {['Draft', 'Published', 'Cancelled'].map(s => (
+                    <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Pricing</label>
-                <select 
-                  value={form.pricing} 
-                  onChange={handleChange('pricing')} 
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-                >
-                  {['free', 'paid', 'subscription'].map(p => (
-                    <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Price (UGX)</label>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Price</label>
                 <input 
                   type="number" 
+                  min="0"
+                  step="1"
                   value={form.price} 
                   onChange={handleChange('price')} 
                   placeholder="0"
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Currency</label>
+                <select
+                  value={form.currency}
+                  onChange={handleChange('currency')}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                >
+                  <option value="">— No currency —</option>
+                  {['UGX', 'USD', 'GHS', 'KES', 'TZS', 'RWF', 'BIF', 'ETB', 'NGN', 'ZAR'].map(currency => (
+                    <option key={currency} value={currency}>{currency}</option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Category</label>
               <select 
-                value={form.category || ''} 
-                onChange={handleChange('category')} 
+                value={form.category_id || ''}
+                onChange={handleChange('category_id')}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
               >
                 <option value="">— No category —</option>
                 {cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
-            <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
-              <input 
-                type="checkbox" 
-                checked={form.has_certificate} 
-                onChange={handleChange('has_certificate')} 
-                className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-              />
-              Issue certificate on completion
-            </label>
             <div className="flex gap-3 pt-2 justify-end">
               <button 
                 onClick={() => setModal(null)} 

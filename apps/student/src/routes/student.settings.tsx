@@ -1,23 +1,42 @@
 // apps/student/src/routes/student.settings.tsx
 import { createFileRoute } from "@tanstack/react-router";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
-import { 
-  Lock, Bell, Shield, LogOut, 
-  CheckCircle, AlertCircle,
+import { StudentPageSkeleton } from "@/components/student-page-skeleton";
+import {
+  Lock,
+  Bell,
+  Shield,
+  LogOut,
+  CheckCircle,
+  AlertCircle,
   Settings as SettingsIcon,
-  ChevronDown, Globe, Mail,
-  Smartphone, Sparkles, Award, TrendingUp
+  User,
+  ChevronDown,
+  Globe,
+  Mail,
+  Smartphone,
+  Sparkles,
+  Award,
+  TrendingUp,
 } from "lucide-react";
 import React, { useEffect, useState, type FormEvent } from "react";
-import { getMe, getNotifications, markNotificationsRead, apiRequest } from "@/lib/api";
+import {
+  getMe,
+  getNotifications,
+  markNotificationsRead,
+  apiRequest,
+  updateProfileAvatar,
+  uploadProfileImage,
+} from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ThemeSelect } from "@/components/theme-provider";
 
 export const Route = createFileRoute("/student/settings")({
   component: Settings,
+  pendingComponent: () => <StudentPageSkeleton variant="profile" />,
 });
 
-type TabType = "security" | "notifications" | "preferences";
+type TabType = "profile" | "security" | "notifications" | "preferences";
 
 async function patchProfile(data: Record<string, any>) {
   return await apiRequest<any>("/auth/me/", {
@@ -27,23 +46,24 @@ async function patchProfile(data: Record<string, any>) {
 }
 
 function Settings() {
-  const { user, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState<TabType>("security");
+  const { user, setUser, logout } = useAuth();
+  const [activeTab, setActiveTab] = useState<TabType>("profile");
   const [profile, setProfile] = useState<any>(null);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [profileImageUploading, setProfileImageUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  
+
   // Password form
   const [passwordData, setPasswordData] = useState({
-    old_password: '',
-    new_password: '',
-    confirm: ''
+    old_password: "",
+    new_password: "",
+    confirm: "",
   });
-  
+
   // Notification preferences
   const [notifPrefs, setNotifPrefs] = useState({
     email_enrolled: true,
@@ -51,7 +71,7 @@ function Settings() {
     email_streak: true,
     email_news: false,
     push_enrolled: true,
-    push_cert: true
+    push_cert: true,
   });
 
   useEffect(() => {
@@ -63,14 +83,14 @@ function Settings() {
           getMe().catch(() => null),
           getNotifications().catch(() => []),
         ]);
-        
+
         if (profileData) {
           setProfile(profileData);
         }
         setNotifications(Array.isArray(notificationList) ? notificationList : []);
       } catch (err) {
-        console.error('Failed to load settings:', err);
-        setError('Could not load settings. Please try again.');
+        console.error("Failed to load settings:", err);
+        setError("Could not load settings. Please try again.");
       } finally {
         setIsLoading(false);
       }
@@ -82,30 +102,48 @@ function Settings() {
     e.preventDefault();
     setError(null);
     setSuccess(null);
-    
+
     if (passwordData.new_password !== passwordData.confirm) {
-      setError('Passwords do not match');
+      setError("Passwords do not match");
       return;
     }
     if (passwordData.new_password.length < 8) {
-      setError('Password must be at least 8 characters');
+      setError("Password must be at least 8 characters");
       return;
     }
-    
+
     setIsSaving(true);
     try {
       await patchProfile({
         old_password: passwordData.old_password,
-        new_password: passwordData.new_password
+        new_password: passwordData.new_password,
       });
-      setSuccess('Password changed successfully!');
-      setPasswordData({ old_password: '', new_password: '', confirm: '' });
+      setSuccess("Password changed successfully!");
+      setPasswordData({ old_password: "", new_password: "", confirm: "" });
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
-      setError('Failed to change password. Please check your current password.');
-      console.error('Password change error:', err);
+      setError("Failed to change password. Please check your current password.");
+      console.error("Password change error:", err);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleProfileImageUpload = async (file: File) => {
+    setError(null);
+    setSuccess(null);
+    setProfileImageUploading(true);
+    try {
+      const uploadedUrl = await uploadProfileImage(file);
+      const avatar = await updateProfileAvatar(uploadedUrl);
+      setProfile((current: any) => ({ ...current, avatar }));
+      if (user) setUser({ ...user, avatar });
+      setSuccess("Profile photo updated successfully.");
+    } catch (cause) {
+      console.error("Could not save student profile photo:", cause);
+      setError(cause instanceof Error ? cause.message : "Could not save the profile photo.");
+    } finally {
+      setProfileImageUploading(false);
     }
   };
 
@@ -114,7 +152,7 @@ function Settings() {
       await markNotificationsRead();
       setNotifications([]);
     } catch (err) {
-      console.error('Failed to mark notifications read:', err);
+      console.error("Failed to mark notifications read:", err);
     }
   };
 
@@ -123,22 +161,16 @@ function Settings() {
   };
 
   const tabs = [
+    { id: "profile", label: "Profile", icon: User },
     { id: "security", label: "Security", icon: Lock },
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "preferences", label: "Preferences", icon: SettingsIcon },
   ];
 
-  const activeTabData = tabs.find(t => t.id === activeTab);
+  const activeTabData = tabs.find((t) => t.id === activeTab);
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="flex flex-col items-center gap-4">
-          <PageSkeleton rows={4} />
-          <p className="text-xs sm:text-sm text-gray-500">Loading settings...</p>
-        </div>
-      </div>
-    );
+    return <StudentPageSkeleton variant="profile" />;
   }
 
   return (
@@ -156,8 +188,8 @@ function Settings() {
         <div className="flex items-center gap-2 flex-shrink-0">
           <span className="text-[10px] sm:text-xs text-gray-400 bg-gray-100 px-2 sm:px-2.5 py-1 rounded-full flex items-center gap-1 whitespace-nowrap">
             <SettingsIcon className="h-3 w-3" />
-            <span className="hidden xs:inline">{profile?.role || 'Student'}</span>
-            <span className="inline xs:hidden">{profile?.role?.charAt(0) || 'S'}</span>
+            <span className="hidden xs:inline">{profile?.role || "Student"}</span>
+            <span className="inline xs:hidden">{profile?.role?.charAt(0) || "S"}</span>
           </span>
         </div>
       </div>
@@ -175,12 +207,14 @@ function Settings() {
               </span>
             )}
             <span className="text-sm font-medium text-gray-900">
-              {activeTabData?.label || 'Security'}
+              {activeTabData?.label || "Security"}
             </span>
           </div>
-          <ChevronDown className={`h-4 w-4 text-gray-400 transition-transform ${mobileMenuOpen ? 'rotate-180' : ''}`} />
+          <ChevronDown
+            className={`h-4 w-4 text-gray-400 transition-transform ${mobileMenuOpen ? "rotate-180" : ""}`}
+          />
         </button>
-        
+
         {mobileMenuOpen && (
           <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-xl border border-gray-200 shadow-lg z-50 overflow-hidden">
             {tabs.map((tab) => {
@@ -194,14 +228,12 @@ function Settings() {
                     setMobileMenuOpen(false);
                   }}
                   className={`flex items-center gap-2 w-full px-4 py-3 text-sm font-medium transition-colors ${
-                    isActive
-                      ? "bg-blue-50 text-blue-600"
-                      : "text-gray-600 hover:bg-gray-50"
+                    isActive ? "bg-primary/10 text-primary" : "text-gray-600 hover:bg-secondary"
                   }`}
                 >
-                  <Icon className={`h-4 w-4 ${isActive ? "text-blue-600" : "text-gray-400"}`} />
+                  <Icon className={`h-4 w-4 ${isActive ? "text-primary" : "text-gray-400"}`} />
                   {tab.label}
-                  {isActive && <CheckCircle className="h-4 w-4 ml-auto text-blue-600" />}
+                  {isActive && <CheckCircle className="h-4 w-4 ml-auto text-primary" />}
                 </button>
               );
             })}
@@ -221,11 +253,13 @@ function Settings() {
                 onClick={() => setActiveTab(tab.id as TabType)}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg text-xs sm:text-sm font-medium transition-all active:scale-95 touch-manipulation ${
                   isActive
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-gray-600 hover:bg-gray-100"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-gray-600 hover:bg-secondary"
                 }`}
               >
-                <Icon className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${isActive ? "text-white" : "text-gray-400"}`} />
+                <Icon
+                  className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${isActive ? "text-white" : "text-gray-400"}`}
+                />
                 <span className="hidden xs:inline">{tab.label}</span>
                 <span className="inline xs:hidden">{tab.label.charAt(0)}</span>
               </button>
@@ -236,6 +270,63 @@ function Settings() {
 
       {/* Content Sections */}
       <div className="space-y-4 sm:space-y-6">
+        {activeTab === "profile" && (
+          <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-200 p-3 sm:p-4 md:p-6 shadow-sm">
+            <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
+              <User className="h-5 w-5 text-blue-600" />
+              Profile photo
+            </h3>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              {profile?.avatar || profile?.avatar_url || user?.avatar ? (
+                <img
+                  src={profile?.avatar ?? profile?.avatar_url ?? user?.avatar}
+                  alt="Your profile"
+                  className="h-20 w-20 rounded-full object-cover"
+                />
+              ) : (
+                <div className="grid h-20 w-20 place-items-center rounded-full bg-blue-100 text-2xl font-semibold text-blue-700">
+                  {(profile?.first_name ?? user?.first_name ?? "S").charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="space-y-2">
+                <label className="flex flex-col gap-2 text-sm font-medium text-gray-700">
+                  <span>Upload a new profile photo</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={profileImageUploading}
+                    onChange={(event) => {
+                      const input = event.currentTarget;
+                      const file = input.files?.[0];
+                      input.value = "";
+                      if (file) void handleProfileImageUpload(file);
+                    }}
+                    className="max-w-md rounded-lg border border-gray-200 px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:font-medium file:text-blue-700"
+                  />
+                </label>
+                <p className="text-xs text-gray-500">
+                  The image is uploaded to your profile storage and saved to your account.
+                </p>
+                {profileImageUploading && (
+                  <p role="status" className="text-sm text-blue-600">
+                    Uploading profile photo...
+                  </p>
+                )}
+                {error && (
+                  <p role="alert" className="text-sm text-red-600">
+                    {error}
+                  </p>
+                )}
+                {success && (
+                  <p role="status" className="text-sm text-emerald-600">
+                    {success}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Security Tab */}
         {activeTab === "security" && (
           <div className="space-y-4 sm:space-y-6">
@@ -246,28 +337,38 @@ function Settings() {
               </h3>
               <form onSubmit={handlePasswordChange} className="space-y-3 sm:space-y-4">
                 <div>
-                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1">Current Password</label>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1">
+                    Current Password
+                  </label>
                   <input
                     type="password"
                     value={passwordData.old_password}
-                    onChange={(e) => setPasswordData({ ...passwordData, old_password: e.target.value })}
+                    onChange={(e) =>
+                      setPasswordData({ ...passwordData, old_password: e.target.value })
+                    }
                     className="w-full rounded-lg border border-gray-200 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition-all"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1">New Password</label>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1">
+                    New Password
+                  </label>
                   <input
                     type="password"
                     value={passwordData.new_password}
-                    onChange={(e) => setPasswordData({ ...passwordData, new_password: e.target.value })}
+                    onChange={(e) =>
+                      setPasswordData({ ...passwordData, new_password: e.target.value })
+                    }
                     className="w-full rounded-lg border border-gray-200 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition-all"
                     placeholder="At least 8 characters"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1">Confirm Password</label>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1">
+                    Confirm Password
+                  </label>
                   <input
                     type="password"
                     value={passwordData.confirm}
@@ -283,7 +384,7 @@ function Settings() {
                     <span className="break-words">{error}</span>
                   </div>
                 )}
-                
+
                 {success && (
                   <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 sm:p-3 text-xs sm:text-sm text-emerald-600 flex items-center gap-2">
                     <CheckCircle className="h-4 w-4 flex-shrink-0" />
@@ -297,7 +398,7 @@ function Settings() {
                     disabled={isSaving}
                     className="w-full xs:w-auto px-4 sm:px-6 py-2 sm:py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-xs sm:text-sm font-medium disabled:opacity-50 active:scale-95 touch-manipulation"
                   >
-                    {isSaving ? 'Updating...' : 'Update Password'}
+                    {isSaving ? "Updating..." : "Update Password"}
                   </button>
                 </div>
               </form>
@@ -311,13 +412,18 @@ function Settings() {
               </h3>
               <div className="space-y-2 sm:space-y-3">
                 {[
-                  { label: 'Email verified', value: '✓ Verified', color: 'text-emerald-600' },
-                  { label: 'Account status', value: 'Active ✓', color: 'text-emerald-600' },
-                  { label: '2-Factor Authentication', value: 'Disabled', color: 'text-gray-500' },
+                  { label: "Email verified", value: "✓ Verified", color: "text-emerald-600" },
+                  { label: "Account status", value: "Active ✓", color: "text-emerald-600" },
+                  { label: "2-Factor Authentication", value: "Disabled", color: "text-gray-500" },
                 ].map((item) => (
-                  <div key={item.label} className="flex flex-col xs:flex-row xs:justify-between gap-1 py-2 border-b border-gray-100 last:border-0">
+                  <div
+                    key={item.label}
+                    className="flex flex-col xs:flex-row xs:justify-between gap-1 py-2 border-b border-gray-100 last:border-0"
+                  >
                     <span className="text-xs sm:text-sm text-gray-500">{item.label}</span>
-                    <span className={`text-xs sm:text-sm font-semibold ${item.color} break-all`}>{item.value}</span>
+                    <span className={`text-xs sm:text-sm font-semibold ${item.color} break-all`}>
+                      {item.value}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -361,21 +467,46 @@ function Settings() {
 
               <div className="space-y-3 sm:space-y-4">
                 {[
-                  { key: 'email_enrolled', label: 'Course enrollment confirmations', desc: 'Email when you enroll in a course' },
-                  { key: 'email_cert', label: 'Certificate issued', desc: 'Email when you earn a certificate' },
-                  { key: 'email_streak', label: 'Streak reminders', desc: 'Reminder when your streak is at risk' },
-                  { key: 'email_news', label: 'Platform news & updates', desc: 'Monthly newsletter and announcements' },
+                  {
+                    key: "email_enrolled",
+                    label: "Course enrollment confirmations",
+                    desc: "Email when you enroll in a course",
+                  },
+                  {
+                    key: "email_cert",
+                    label: "Certificate issued",
+                    desc: "Email when you earn a certificate",
+                  },
+                  {
+                    key: "email_streak",
+                    label: "Streak reminders",
+                    desc: "Reminder when your streak is at risk",
+                  },
+                  {
+                    key: "email_news",
+                    label: "Platform news & updates",
+                    desc: "Monthly newsletter and announcements",
+                  },
                 ].map((item) => (
-                  <div key={item.key} className="flex flex-col xs:flex-row xs:items-center justify-between gap-2 py-3 border-b border-gray-100 last:border-0">
+                  <div
+                    key={item.key}
+                    className="flex flex-col xs:flex-row xs:items-center justify-between gap-2 py-3 border-b border-gray-100 last:border-0"
+                  >
                     <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-medium text-gray-900 break-words">{item.label}</p>
-                      <p className="text-[10px] sm:text-xs text-gray-500 break-words">{item.desc}</p>
+                      <p className="text-xs sm:text-sm font-medium text-gray-900 break-words">
+                        {item.label}
+                      </p>
+                      <p className="text-[10px] sm:text-xs text-gray-500 break-words">
+                        {item.desc}
+                      </p>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer flex-shrink-0 self-start xs:self-center">
                       <input
                         type="checkbox"
                         checked={notifPrefs[item.key as keyof typeof notifPrefs]}
-                        onChange={(e) => setNotifPrefs({ ...notifPrefs, [item.key]: e.target.checked })}
+                        onChange={(e) =>
+                          setNotifPrefs({ ...notifPrefs, [item.key]: e.target.checked })
+                        }
                         className="sr-only peer"
                       />
                       <div className="w-11 h-6 bg-gray-200 rounded-full peer peer-checked:bg-blue-600 peer-focus:ring-2 peer-focus:ring-blue-300 transition-all after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-full peer-checked:after:border-white"></div>
@@ -388,19 +519,28 @@ function Settings() {
             {/* Recent Notifications */}
             {notifications.length > 0 && (
               <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-200 p-3 sm:p-4 md:p-6 shadow-sm">
-                <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">Recent Notifications</h3>
+                <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">
+                  Recent Notifications
+                </h3>
                 <div className="space-y-2 sm:space-y-3">
                   {notifications.slice(0, 5).map((item, index) => (
-                    <div key={item.id || index} className="flex items-start gap-2 sm:gap-3 p-2 sm:p-3 bg-gray-50 rounded-xl">
+                    <div
+                      key={item.id || index}
+                      className="flex items-start gap-2 sm:gap-3 p-2 sm:p-3 bg-gray-50 rounded-xl"
+                    >
                       <div className="p-1.5 sm:p-2 bg-blue-50 rounded-lg text-blue-600 flex-shrink-0">
                         <Bell className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs sm:text-sm font-semibold text-gray-900 break-words">{item.title || item.message || 'Update'}</p>
-                        <p className="text-[10px] sm:text-xs text-gray-500 break-words">{item.body || item.detail || 'New notification'}</p>
+                        <p className="text-xs sm:text-sm font-semibold text-gray-900 break-words">
+                          {item.title || item.message || "Update"}
+                        </p>
+                        <p className="text-[10px] sm:text-xs text-gray-500 break-words">
+                          {item.body || item.detail || "New notification"}
+                        </p>
                       </div>
                       <span className="text-[10px] text-gray-400 whitespace-nowrap flex-shrink-0">
-                        {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'Today'}
+                        {item.created_at ? new Date(item.created_at).toLocaleDateString() : "Today"}
                       </span>
                     </div>
                   ))}
@@ -422,7 +562,9 @@ function Settings() {
               <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-2 py-2 border-b border-gray-100">
                 <div>
                   <p className="text-xs sm:text-sm font-medium text-gray-900">Theme</p>
-                  <p className="text-[10px] sm:text-xs text-gray-500">Choose your preferred theme</p>
+                  <p className="text-[10px] sm:text-xs text-gray-500">
+                    Choose your preferred theme
+                  </p>
                 </div>
                 <ThemeSelect />
               </div>
@@ -430,7 +572,9 @@ function Settings() {
               <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-2 py-2 border-b border-gray-100">
                 <div>
                   <p className="text-xs sm:text-sm font-medium text-gray-900">Language</p>
-                  <p className="text-[10px] sm:text-xs text-gray-500">Select your preferred language</p>
+                  <p className="text-[10px] sm:text-xs text-gray-500">
+                    Select your preferred language
+                  </p>
                 </div>
                 <select className="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs outline-none focus:border-blue-500">
                   <option>English</option>
@@ -454,7 +598,9 @@ function Settings() {
               <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-2 py-2">
                 <div>
                   <p className="text-xs sm:text-sm font-medium text-gray-900">Auto-play videos</p>
-                  <p className="text-[10px] sm:text-xs text-gray-500">Automatically play course videos</p>
+                  <p className="text-[10px] sm:text-xs text-gray-500">
+                    Automatically play course videos
+                  </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">
                   <input type="checkbox" defaultChecked className="sr-only peer" />

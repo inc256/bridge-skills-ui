@@ -6,68 +6,56 @@ import { useAuth } from "@/lib/auth";
 
 export function TutorAuthPage() {
   const router = useRouter();
-  const { login } = useAuth();
+  const { login, setUser } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [secondName, setSecondName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isRegistering, setIsRegistering] = useState(false);
-  const [fullName, setFullName] = useState("");
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setNotice(null);
     setLoading(true);
     
     try {
-      // Validate inputs
-      if (!email.trim() || !password.trim() || (isRegistering && !fullName.trim())) {
+      if (!email.trim() || !password || (isRegistering && (!firstName.trim() || !secondName.trim()))) {
         setError(isRegistering ? "Please complete all required fields." : "Please enter both email and password.");
-        setLoading(false);
         return;
       }
 
       if (isRegistering) {
-        const [first_name, ...lastNameParts] = fullName.trim().split(/\s+/);
-        await register({
+        const registration = await register({
           email: email.trim(),
-          username: email.trim().split("@")[0],
           password,
-          password2: password,
-          first_name,
-          last_name: lastNameParts.join(" "),
-          role: "instructor",
+          first_name: firstName,
+          second_name: secondName,
         });
-      }
-
-      const session = await login(email.trim(), password, rememberMe);
-      
-      if (!session) {
-        setError("Invalid credentials. Please check your email and password.");
-        setLoading(false);
+        if (!registration?.user) throw new Error("The authentication service did not return a registered user.");
+        setNotice(registration.access_token
+          ? "Tutor account created. You can now sign in."
+          : "Tutor sign-up received. Confirm your email, then sign in here.");
+        setPassword("");
+        setIsRegistering(false);
         return;
       }
 
-      if (!session.access) {
-        setError("Authentication failed. No access token received.");
-        setLoading(false);
-        return;
-      }
-
+      await login(email.trim(), password, rememberMe);
       await router.navigate({ to: "/tutor/dashboard" });
     } catch (err: unknown) {
-      // Handle specific error messages
       const errorMessage = formatAuthError(err);
       const status = typeof err === "object" && err !== null && "status" in err && typeof err.status === "number"
         ? err.status
         : undefined;
       console.error(isRegistering ? "Registration error:" : "Login error:", errorMessage);
       
-      if (isRegistering) {
-        setError(`Account creation failed: ${errorMessage}`);
-      } else if (status) {
-        setError(`Sign-in failed (${status}): ${errorMessage}`);
+      if (status) {
+        setError(`${isRegistering ? "Sign-up" : "Sign-in"} failed (${status}): ${errorMessage}`);
       } else if (errorMessage.includes("401") || errorMessage.includes("Unauthorized")) {
         setError("Invalid email or password. Please try again.");
       } else if (errorMessage.includes("NetworkError") || errorMessage.includes("fetch")) {
@@ -109,9 +97,11 @@ export function TutorAuthPage() {
 
       <section className="auth-form-section">
         <div className="auth-content">
-          <h1>Join For Success</h1>
+          <h1>{isRegistering ? "Join For Success" : "Tutor Sign In"}</h1>
           <p className="auth-subtitle">
-            Ready to take the next step towards the bright feature with us? Create your account now!
+            {isRegistering
+              ? "Create a Tutor account to access your courses."
+              : "Use your Tutor account to access your courses."}
           </p>
 
           <div className="auth-toggle" role="tablist" aria-label="Choose an account action">
@@ -123,6 +113,7 @@ export function TutorAuthPage() {
               onClick={() => {
                 setIsRegistering(false);
                 setError(null);
+                setNotice(null);
               }}
             >
               Log In
@@ -135,6 +126,7 @@ export function TutorAuthPage() {
               onClick={() => {
                 setIsRegistering(true);
                 setError(null);
+                setNotice(null);
               }}
             >
               Sign Up
@@ -144,14 +136,29 @@ export function TutorAuthPage() {
           <form className="auth-form" onSubmit={handleSubmit}>
             {isRegistering && (
               <div className="auth-input-group">
-                <label htmlFor="auth-name">Full Name</label>
+                <label htmlFor="auth-first-name">First Name</label>
                 <input
-                  id="auth-name"
+                  id="auth-first-name"
                   type="text"
-                  value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
-                  placeholder="John Doe"
-                  autoComplete="name"
+                  value={firstName}
+                  onChange={(event) => setFirstName(event.target.value)}
+                  placeholder="John"
+                  autoComplete="given-name"
+                  required
+                />
+              </div>
+            )}
+
+            {isRegistering && (
+              <div className="auth-input-group">
+                <label htmlFor="auth-second-name">Second Name</label>
+                <input
+                  id="auth-second-name"
+                  type="text"
+                  value={secondName}
+                  onChange={(event) => setSecondName(event.target.value)}
+                  placeholder="Doe"
+                  autoComplete="family-name"
                   required
                 />
               </div>
@@ -164,7 +171,7 @@ export function TutorAuthPage() {
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="student@gmail.com"
+                placeholder="you@example.com"
                 autoComplete="email"
                 required
               />
@@ -183,6 +190,8 @@ export function TutorAuthPage() {
               />
             </div>
 
+            {notice && <div className="auth-success" role="status">{notice}</div>}
+
             {error && (
               <div className="auth-error" role="alert">
                 <AlertCircle aria-hidden="true" />
@@ -199,7 +208,6 @@ export function TutorAuthPage() {
                 className="auth-forgot"
                 type="button"
                 onClick={() => setError("Password reset functionality coming soon.")}
-                hidden={isRegistering}
               >
                 Forgot password?
               </button>
@@ -214,7 +222,7 @@ export function TutorAuthPage() {
             </div>
 
             <div className="auth-divider">
-              <span>{isRegistering ? "Or Log In with" : "Or Sign Up with"}</span>
+              <span>{isRegistering ? "Or sign up with" : "Or sign in with"}</span>
             </div>
 
             <div className="auth-social-buttons">
@@ -227,7 +235,8 @@ export function TutorAuthPage() {
             </div>
 
             <p className="auth-terms">
-              By signing up, you agree to the <a href="#">Terms of Service</a> and{" "}
+              {isRegistering ? "By signing up, you agree to the " : "By continuing, you agree to the "}
+              <a href="#">Terms of Service</a> and{" "}
               <a href="#">Privacy Policy</a>
             </p>
           </form>

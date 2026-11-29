@@ -1,11 +1,11 @@
 // apps/tutor/src/components/portal-shell.tsx
 import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
-import { 
-  ChevronDown, 
-  Menu, 
-  X, 
-  LogOut, 
-  User, 
+import {
+  ChevronDown,
+  Menu,
+  X,
+  LogOut,
+  User,
   LayoutDashboard,
   BookOpen,
   PlusSquare,
@@ -29,11 +29,12 @@ import { useState, type ReactNode, useRef, useEffect } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeSelect } from "@/components/theme-provider";
 import { useAuth } from "@/lib/auth";
+import { countryFlagUrl } from "../../../countries";
 
-export type NavItem = { 
-  label: string; 
-  to: string; 
-  icon: ReactNode; 
+export type NavItem = {
+  label: string;
+  to: string;
+  icon: ReactNode;
   badge?: string | number;
   section?: string;
   dividerAfter?: boolean;
@@ -46,6 +47,10 @@ export type NavSection = {
   dividerAfter?: boolean;
   items: NavItem[];
 };
+
+function AvatarContent({ src, initials }: { src?: string | null; initials: string }) {
+  return src ? <img src={src} alt="" className="h-full w-full object-cover" /> : initials;
+}
 
 export function PortalShell({
   nav,
@@ -60,7 +65,11 @@ export function PortalShell({
 }) {
   const auth = useAuth();
   const router = useRouter();
-  const { user, logout, isLoading } = auth || { user: null, logout: async () => {}, isLoading: false };
+  const { user, logout, isLoading } = auth || {
+    user: null,
+    logout: async () => {},
+    isLoading: false,
+  };
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isNavigating = useRouterState({ select: (s) => s.status === "pending" });
   const accentLabel = accent === "student" ? "Student" : accent === "tutor" ? "Tutor" : "Admin";
@@ -124,8 +133,8 @@ export function PortalShell({
       }
       return names[0][0].toUpperCase();
     }
-    if (user.first_name && user.last_name) {
-      return (user.first_name[0] + user.last_name[0]).toUpperCase();
+    if (user.first_name && (user.second_name ?? user.last_name)) {
+      return (user.first_name[0] + (user.second_name ?? user.last_name ?? "")[0]).toUpperCase();
     }
     if (user.first_name) return user.first_name[0].toUpperCase();
     if (user.username) return user.username[0].toUpperCase();
@@ -136,7 +145,9 @@ export function PortalShell({
     if (!user) return "User";
     // Try to get the most complete name
     if (user.full_name) return user.full_name;
-    if (user.first_name && user.last_name) return `${user.first_name} ${user.last_name}`;
+    if (user.first_name && (user.second_name ?? user.last_name)) {
+      return `${user.first_name} ${user.second_name ?? user.last_name}`;
+    }
     if (user.first_name) return user.first_name;
     if (user.username) return user.username;
     return "User";
@@ -163,6 +174,10 @@ export function PortalShell({
     return user?.email || "";
   };
 
+  const getUserCountry = () => {
+    return user?.country ? countryFlagUrl(String(user.country)) : "";
+  };
+
   const handleLogout = async () => {
     await logout();
     setHeaderMenuOpen(false);
@@ -174,39 +189,40 @@ export function PortalShell({
       id: "quick-access",
       label: "Quick Access",
       icon: <Zap className="w-3.5 h-3.5" />,
-      items: nav.filter(item => item.section === "quick-access")
+      dividerAfter: true,
+      items: nav.filter((item) => item.section === "quick-access"),
     },
     {
       id: "courses",
       label: "Courses",
       icon: <BookOpen className="w-3.5 h-3.5" />,
-      items: nav.filter(item => item.section === "courses")
+      items: nav.filter((item) => item.section === "courses"),
     },
     {
       id: "students",
       label: "Students",
       icon: <Users className="w-3.5 h-3.5" />,
-      items: nav.filter(item => item.section === "students")
+      items: nav.filter((item) => item.section === "students"),
     },
     {
       id: "analytics",
       label: "Analytics",
       icon: <BarChart3 className="w-3.5 h-3.5" />,
-      items: nav.filter(item => item.section === "analytics")
+      items: nav.filter((item) => item.section === "analytics"),
     },
     {
       id: "communication",
       label: "Communication",
       icon: <MessageCircle className="w-3.5 h-3.5" />,
-      items: nav.filter(item => item.section === "communication")
+      items: nav.filter((item) => item.section === "communication"),
     },
     {
       id: "settings",
       label: "Settings",
       icon: <Settings className="w-3.5 h-3.5" />,
-      items: nav.filter(item => item.section === "settings")
-    }
-  ].filter(section => section.items.length > 0);
+      items: nav.filter((item) => item.section === "settings"),
+    },
+  ].filter((section) => section.items.length > 0);
 
   const navSections = providedNavSections?.length
     ? providedNavSections.map((section) => ({
@@ -221,11 +237,11 @@ export function PortalShell({
   const getSectionIcon = (sectionId: string) => {
     const icons: Record<string, ReactNode> = {
       "quick-access": <Zap className="w-3.5 h-3.5" />,
-      "courses": <BookOpen className="w-3.5 h-3.5" />,
-      "students": <Users className="w-3.5 h-3.5" />,
-      "analytics": <BarChart3 className="w-3.5 h-3.5" />,
-      "communication": <MessageCircle className="w-3.5 h-3.5" />,
-      "settings": <Settings className="w-3.5 h-3.5" />
+      courses: <BookOpen className="w-3.5 h-3.5" />,
+      students: <Users className="w-3.5 h-3.5" />,
+      analytics: <BarChart3 className="w-3.5 h-3.5" />,
+      communication: <MessageCircle className="w-3.5 h-3.5" />,
+      settings: <Settings className="w-3.5 h-3.5" />,
     };
     return icons[sectionId] || <Sparkles className="w-3.5 h-3.5" />;
   };
@@ -248,7 +264,11 @@ export function PortalShell({
               <span className="grid h-5 w-5 place-items-center">{item.icon}</span>
               {!collapsed && item.label}
             </span>
-            {!collapsed && item.badge != null && <span className="ml-auto rounded-full px-2 py-0.5 text-[10px] font-semibold">{item.badge}</span>}
+            {!collapsed && item.badge != null && (
+              <span className="ml-auto rounded-full px-2 py-0.5 text-[10px] font-semibold">
+                {item.badge}
+              </span>
+            )}
           </Link>
           {item.dividerAfter && <div className="student-nav-divider" />}
         </li>
@@ -276,35 +296,47 @@ export function PortalShell({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            
+
             <div className="student-sidebar-profile">
               <div className="student-sidebar-avatar-wrap">
-                <div className="student-sidebar-avatar">{getUserInitials()}</div>
-                <Link to="/tutor/settings" onClick={() => setMobileNavOpen(false)} className="student-avatar-edit" aria-label="Edit profile">
+                <div className="student-sidebar-avatar overflow-hidden">
+                  <AvatarContent src={user?.avatar} initials={getUserInitials()} />
+                </div>
+                <Link
+                  to="/tutor/settings"
+                  onClick={() => setMobileNavOpen(false)}
+                  className="student-avatar-edit"
+                  aria-label="Edit profile"
+                >
                   <Pencil aria-hidden="true" />
                 </Link>
               </div>
-              <div className="student-sidebar-name" title={getUserName()}>{getUserName()}</div>
+              <div className="student-sidebar-name" title={getUserName()}>
+                {getUserCountry() && (
+                  <img
+                    className="student-sidebar-country"
+                    src={getUserCountry()}
+                    alt=""
+                    aria-label={user?.country}
+                  />
+                )}
+                <span>{getUserName()}</span>
+              </div>
             </div>
 
             <nav className="student-sidebar-nav max-h-[calc(100vh-14rem)] overflow-y-auto px-3 pb-4">
               {navSections.map((section) => (
                 <div key={section.id} className="student-nav-section mt-3 first:mt-0">
                   {section.dividerBefore && <div className="student-nav-divider" />}
-                  <ul className="space-y-0.5">
-                    {renderNavItems(section.items)}
-                  </ul>
+                  <ul className="space-y-0.5">{renderNavItems(section.items)}</ul>
                   {section.dividerAfter && <div className="student-nav-divider" />}
                 </div>
               ))}
             </nav>
-            
+
             {/* Mobile User Section */}
             <div className="student-sidebar-footer absolute bottom-0 left-0 right-0 border-t p-3">
-              <button
-                onClick={handleLogout}
-                className="portal-sidebar-logout justify-center"
-              >
+              <button onClick={handleLogout} className="portal-sidebar-logout justify-center">
                 <LogOut className="h-4 w-4" />
                 Logout
               </button>
@@ -314,37 +346,76 @@ export function PortalShell({
       )}
 
       {/* Desktop Sidebar */}
-      <aside className={`student-sidebar fixed inset-y-0 left-0 z-30 hidden border-r lg:flex lg:flex-col ${desktopNavCollapsed ? "w-[72px]" : "w-[280px]"}`}>
-        <div className={`student-brand-row flex items-center pt-4 pb-3 ${desktopNavCollapsed ? "justify-center px-2" : "justify-end px-4"}`}>
-          <button type="button" className="student-collapse-button is-student grid h-9 w-9 shrink-0 place-items-center rounded-xl border" onClick={() => setDesktopNavCollapsed((collapsed) => !collapsed)} aria-label={desktopNavCollapsed ? "Expand navigation" : "Collapse navigation"} title={desktopNavCollapsed ? "Expand navigation" : "Collapse navigation"}>
-            {desktopNavCollapsed ? <PanelLeftOpen className="h-[18px] w-[18px]" /> : <PanelLeftClose className="h-[18px] w-[18px]" />}
+      <aside
+        className={`student-sidebar fixed inset-y-0 left-0 z-30 hidden border-r lg:flex lg:flex-col ${desktopNavCollapsed ? "w-[72px]" : "w-[280px]"}`}
+      >
+        <div
+          className={`student-brand-row flex items-center pt-4 pb-3 ${desktopNavCollapsed ? "justify-center px-2" : "justify-end px-4"}`}
+        >
+          <button
+            type="button"
+            className="student-collapse-button is-student grid h-9 w-9 shrink-0 place-items-center rounded-xl border"
+            onClick={() => setDesktopNavCollapsed((collapsed) => !collapsed)}
+            aria-label={desktopNavCollapsed ? "Expand navigation" : "Collapse navigation"}
+            title={desktopNavCollapsed ? "Expand navigation" : "Collapse navigation"}
+          >
+            {desktopNavCollapsed ? (
+              <PanelLeftOpen className="h-[18px] w-[18px]" />
+            ) : (
+              <PanelLeftClose className="h-[18px] w-[18px]" />
+            )}
           </button>
         </div>
         <div className={`student-sidebar-profile ${desktopNavCollapsed ? "is-collapsed" : ""}`}>
           <div className="student-sidebar-avatar-wrap">
-            <div className="student-sidebar-avatar">{getUserInitials()}</div>
-            <Link to="/tutor/settings" className="student-avatar-edit" aria-label="Edit profile" title="Edit profile">
+            <div className="student-sidebar-avatar overflow-hidden">
+              <AvatarContent src={user?.avatar} initials={getUserInitials()} />
+            </div>
+            <Link
+              to="/tutor/settings"
+              className="student-avatar-edit"
+              aria-label="Edit profile"
+              title="Edit profile"
+            >
               <Pencil aria-hidden="true" />
             </Link>
           </div>
-          {!desktopNavCollapsed && <div className="student-sidebar-name" title={getUserName()}>{getUserName()}</div>}
+          {!desktopNavCollapsed && (
+            <div className="student-sidebar-name" title={getUserName()}>
+              {getUserCountry() && (
+                <img
+                  className="student-sidebar-country"
+                  src={getUserCountry()}
+                  alt=""
+                  aria-label={user?.country}
+                />
+              )}
+              <span>{getUserName()}</span>
+            </div>
+          )}
         </div>
 
         <nav className={`flex-1 overflow-y-auto pb-4 ${desktopNavCollapsed ? "px-2" : "px-3"}`}>
           {navSections.map((section) => (
             <div key={section.id} className="student-nav-section mt-4 first:mt-0">
               {section.dividerBefore && <div className="student-nav-divider" />}
-              <ul className="space-y-0.5">
-                {renderNavItems(section.items, desktopNavCollapsed)}
-              </ul>
+              <ul className="space-y-0.5">{renderNavItems(section.items, desktopNavCollapsed)}</ul>
               {section.dividerAfter && <div className="student-nav-divider" />}
             </div>
           ))}
         </nav>
 
         {/* Desktop User Section with Dropup Menu */}
-        <div className={`student-sidebar-footer relative border-t ${desktopNavCollapsed ? "p-2" : "p-3"}`}>
-          <button type="button" onClick={handleLogout} className={`portal-sidebar-logout ${desktopNavCollapsed ? "is-collapsed" : ""}`} aria-label="Logout" title={desktopNavCollapsed ? "Logout" : undefined}>
+        <div
+          className={`student-sidebar-footer relative border-t ${desktopNavCollapsed ? "p-2" : "p-3"}`}
+        >
+          <button
+            type="button"
+            onClick={handleLogout}
+            className={`portal-sidebar-logout ${desktopNavCollapsed ? "is-collapsed" : ""}`}
+            aria-label="Logout"
+            title={desktopNavCollapsed ? "Logout" : undefined}
+          >
             <LogOut className="h-5 w-5" />
             {!desktopNavCollapsed && <span>Logout</span>}
           </button>
@@ -365,7 +436,9 @@ export function PortalShell({
             <h1 className="truncate text-base sm:text-lg font-semibold text-white">{title}</h1>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
-            <div className="student-theme-control"><ThemeSelect /></div>
+            <div className="student-theme-control">
+              <ThemeSelect />
+            </div>
             <span className="hidden xs:inline-block text-xs sm:text-sm text-white/75">
               {getUserDisplayName()}
             </span>
@@ -376,25 +449,33 @@ export function PortalShell({
                 aria-label="Open profile menu"
                 aria-haspopup="true"
                 aria-expanded={headerMenuOpen}
-                className="student-header-avatar grid h-9 w-9 place-items-center rounded-full text-xs font-semibold transition hover:scale-105"
+                className="student-header-avatar grid h-9 w-9 place-items-center overflow-hidden rounded-full text-xs font-semibold transition hover:scale-105"
               >
-                {getUserInitials()}
+                <AvatarContent src={user?.avatar} initials={getUserInitials()} />
               </button>
               {headerMenuOpen && (
                 <div className="absolute right-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-2xl border border-border bg-card shadow-xl animate-in fade-in slide-in-from-top-2 duration-150">
                   <div className="border-b border-border bg-secondary/40 p-4">
                     <div className="flex items-center gap-3">
-                      <div className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
-                        {getUserInitials()}
+                      <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/10 text-sm font-semibold text-primary">
+                        <AvatarContent src={user?.avatar} initials={getUserInitials()} />
                       </div>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-foreground">{getUserName()}</p>
-                        <p className="truncate text-xs text-muted-foreground">{getUserEmail() || getUserRole()}</p>
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {getUserName()}
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {getUserEmail() || getUserRole()}
+                        </p>
                       </div>
                     </div>
                   </div>
                   <div className="p-1.5">
-                    <Link to="/tutor/settings" onClick={() => setHeaderMenuOpen(false)} className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-foreground transition hover:bg-secondary">
+                    <Link
+                      to="/tutor/settings"
+                      onClick={() => setHeaderMenuOpen(false)}
+                      className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-foreground transition hover:bg-secondary"
+                    >
                       <User className="h-4 w-4 text-muted-foreground" /> Profile & settings
                     </Link>
                     <button
@@ -412,9 +493,16 @@ export function PortalShell({
         </header>
         <div className="relative">
           {isNavigating && (
-            <div className="absolute inset-0 z-20 flex min-h-[calc(100vh-4rem)] items-start justify-center bg-background/80 pt-20 backdrop-blur-[2px]" role="status" aria-live="polite">
+            <div
+              className="absolute inset-0 z-20 flex min-h-[calc(100vh-4rem)] items-start justify-center bg-background/80 pt-20 backdrop-blur-[2px]"
+              role="status"
+              aria-live="polite"
+            >
               <div className="sticky top-20 flex items-center gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 text-sm font-medium text-foreground shadow-lg">
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary" aria-hidden="true" />
+                <span
+                  className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary"
+                  aria-hidden="true"
+                />
                 Loading page...
               </div>
             </div>
@@ -426,13 +514,17 @@ export function PortalShell({
         <nav className="student-bottom-nav" aria-label="Main navigation">
           {[
             { label: "Home", to: "/tutor/dashboard", icon: <Home /> },
-            { label: "Courses", to: "/tutor/courses", icon: <BookOpen /> },
             { label: "Builder", to: "/tutor/builder", icon: <PlusSquare /> },
             { label: "Settings", to: "/tutor/settings", icon: <Settings /> },
           ].map((item) => {
             const active = isActiveItem(item.to);
             return (
-              <Link key={item.to} to={item.to} aria-current={active ? "page" : undefined} className={`student-bottom-nav-item ${active ? "active" : ""}`}>
+              <Link
+                key={item.to}
+                to={item.to}
+                aria-current={active ? "page" : undefined}
+                className={`student-bottom-nav-item ${active ? "active" : ""}`}
+              >
                 <span className="student-bottom-nav-icon">{item.icon}</span>
                 <span className="student-bottom-nav-label">{item.label}</span>
               </Link>

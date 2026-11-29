@@ -6,15 +6,15 @@ import { CourseThumb } from "./course-thumb";
 export function CourseCard({ course, href }: { course: Course; href?: string }) {
   const to = href ?? "/student/course/$slug";
   const isFree = course.price.toLowerCase() === "free" || course.price === "$0";
-  const actionLabel = course.progress != null ? "Continue" : "Enroll";
-  const ActionIcon = course.progress != null ? Play : ShoppingCart;
+  const canContinue = course.progress != null && course.progress > 0;
+  const actionLabel = canContinue ? "Continue" : "Enroll";
+  const ActionIcon = canContinue ? Play : ShoppingCart;
   const primaryInitials = course.instructor
     .split(" ")
     .slice(0, 2)
     .map((n) => n[0])
     .join("")
     .toUpperCase();
-  const secondaryInitials = course.category.slice(0, 2).toUpperCase();
 
   return (
     <Link
@@ -36,8 +36,8 @@ export function CourseCard({ course, href }: { course: Course; href?: string }) 
       <div className="flex flex-1 flex-col p-[1.2rem] pt-[1.1rem]">
         <div className="mb-0.5 flex items-start justify-between">
           <div className="text-[0.95rem] font-semibold text-[#0d2922]">
-            {course.price === "Free" ? "$0" : course.price}
-            <span className="ml-1 text-[0.65rem] font-normal text-[#4f7568]">· {course.modules} modules</span>
+            {course.price}
+            <span className="ml-1 text-[0.65rem] font-normal text-[#4f7568]">· {course.modules > 0 ? `${course.modules} modules` : "Curriculum unavailable"}</span>
           </div>
         </div>
 
@@ -50,9 +50,9 @@ export function CourseCard({ course, href }: { course: Course; href?: string }) 
         </p>
 
         <div className="mb-1 flex flex-wrap gap-x-4 gap-y-1 text-[0.65rem] text-[#4f7568]">
-          <span className="inline-flex items-center"><Users className="mr-1 h-3.5 w-3.5 text-[#2a7a66]" />{(course.students / 1000).toFixed(1)}k students</span>
-          <span className="inline-flex items-center"><Clock3 className="mr-1 h-3.5 w-3.5 text-[#2a7a66]" />{course.duration}</span>
-          <span className="inline-flex items-center"><Layers3 className="mr-1 h-3.5 w-3.5 text-[#2a7a66]" />{course.modules} modules</span>
+          <span className="inline-flex items-center"><Users className="mr-1 h-3.5 w-3.5 text-[#2a7a66]" />{course.students > 0 ? `${course.students.toLocaleString()} students` : "Student count unavailable"}</span>
+          <span className="inline-flex items-center"><Clock3 className="mr-1 h-3.5 w-3.5 text-[#2a7a66]" />{course.duration || "Duration unavailable"}</span>
+          <span className="inline-flex items-center"><Layers3 className="mr-1 h-3.5 w-3.5 text-[#2a7a66]" />{course.modules > 0 ? `${course.modules} modules` : "Curriculum unavailable"}</span>
         </div>
 
         <div className="mt-2 flex items-center justify-between border-t border-[#eaf3ef] pt-2.5">
@@ -60,10 +60,7 @@ export function CourseCard({ course, href }: { course: Course; href?: string }) 
             <div className="-mr-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-[#8dc0b0] text-[9px] font-semibold text-[#1a4a3d]">
               {primaryInitials}
             </div>
-            <div className="-mr-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-[#b6d4c8] text-[9px] font-semibold text-[#1a4a3d]">
-              {secondaryInitials}
-            </div>
-            <span className="ml-1 text-[0.6rem] text-[#3d6b5d]">+2 instructors</span>
+            <span className="ml-1 text-[0.6rem] text-[#3d6b5d]">Instructor</span>
           </div>
 
           <span className="inline-flex items-center gap-1 rounded-full bg-[#1f6e5c] px-4 py-1 text-[0.65rem] font-medium text-white transition-colors group-hover:bg-[#155a4a]">

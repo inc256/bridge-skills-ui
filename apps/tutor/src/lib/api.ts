@@ -1,3 +1,9 @@
+import {
+  updateSupabaseUserMetadata,
+  updateSupabaseUserProfile,
+  uploadProfileImageToStorage,
+} from "../../../supabase-storage";
+
 export type Course = {
   id: string;
   slug: string;
@@ -18,12 +24,16 @@ export type Course = {
   description: string;
   modules: number;
   lessons: number;
+  outcomes?: string[];
+  requirements?: string[];
   status?: string;
   progress?: number;
 };
 
+type ApiCourse = Course & { raw: Record<string, unknown> };
+
 export type CourseCategory = {
-  id: number;
+  id: string;
   name: string;
   slug: string;
 };
@@ -51,20 +61,115 @@ export type TutorProfile = {
   youtube: string;
 };
 
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL as string | undefined) ?? "https://techbridge-backend-rust.vercel.app/api/v1";
-const SUPABASE_MEDIA_URL = "https://xcxuhqghaddopvzhapgw.supabase.co/storage/v1/object/public/media";
+const API_BASE = ((import.meta.env?.VITE_API_BASE_URL as string | undefined) ?? "/api").replace(
+  /\/$/,
+  "",
+);
+const SUPABASE_MEDIA_URL =
+  "https://xcxuhqghaddopvzhapgw.supabase.co/storage/v1/object/public/media";
+const SUPABASE_THUMBNAIL_BUCKET = "Course_Thumbnails";
+const SUPABASE_THUMBNAIL_PREFIX = `https://fsncymdbnxvcmnogzixt.supabase.co/storage/v1/object/public/${SUPABASE_THUMBNAIL_BUCKET}/courses/thumbnails/`;
+const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, "");
+const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined;
+
+type SupabaseAuthUser = {
+  id: string;
+  email?: string;
+  user_metadata?: Record<string, unknown>;
+};
+
+type SupabaseSession = {
+  access_token: string;
+  refresh_token: string;
+  user: SupabaseAuthUser;
+};
+
+type SupabaseSignUpResponse = {
+  access_token?: string;
+  refresh_token?: string;
+  user?: SupabaseAuthUser;
+};
+
+function isSupabaseAuthUser(
+  value: SupabaseSignUpResponse | SupabaseAuthUser,
+): value is SupabaseAuthUser {
+  return (
+    typeof value === "object" && value !== null && "id" in value && typeof value.id === "string"
+  );
+}
+
+function getSupabaseConfig() {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    throw new Error("Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable sign-in.");
+  }
+  return { url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY };
+}
+
+function normalizeSession(session: SupabaseSession) {
+  const metadata = session.user?.user_metadata ?? {};
+  const firstName = String(metadata.first_name ?? "");
+  const lastName = String(metadata.second_name ?? "");
+  return {
+    access: session.access_token,
+    refresh: session.refresh_token,
+    user: {
+      id: session.user.id,
+      email: session.user.email ?? "",
+      first_name: firstName,
+      last_name: lastName,
+      full_name: [firstName, lastName].filter(Boolean).join(" "),
+      avatar: typeof metadata.avatar_url === "string" ? metadata.avatar_url : undefined,
+      metadata,
+    },
+  };
+}
+
+async function supabaseAuthRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const { url, anonKey } = getSupabaseConfig();
+  const response = await fetch(`${url}/auth/v1${path}`, {
+    method: "POST",
+    headers: {
+      apikey: anonKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const message =
+      payload?.msg ?? payload?.message ?? payload?.error_description ?? payload?.error;
+    const error = new Error(
+      typeof message === "string"
+        ? message
+        : `Authentication failed with status ${response.status}`,
+    ) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
+  return (await response.json()) as T;
+}
 
 export function resolveTutorMedia(value: unknown, folder: "audio" | "pdf" | "ppt" | "thumbnails") {
-  const media = typeof value === "string"
-    ? value.trim()
-    : typeof value === "object" && value !== null
-      ? String((value as { url?: unknown; path?: unknown; file?: unknown; name?: unknown }).url
-        ?? (value as { path?: unknown }).path
-        ?? (value as { file?: unknown }).file
-        ?? (value as { name?: unknown }).name
-        ?? "").trim()
-      : "";
+  const media =
+    typeof value === "string"
+      ? value.trim()
+      : typeof value === "object" && value !== null
+        ? String(
+            (value as { url?: unknown; path?: unknown; file?: unknown; name?: unknown }).url ??
+              (value as { path?: unknown }).path ??
+              (value as { file?: unknown }).file ??
+              (value as { name?: unknown }).name ??
+              "",
+          ).trim()
+        : "";
   if (!media) return "";
+  if (folder === "thumbnails") {
+    const legacyThumbnail = media.match(
+      /^https?:\/\/[^/]+\/storage\/v1\/(?:object\/public\/media|s3\/media)\/courses\/thumbnails\/(.+)$/i,
+    );
+    if (legacyThumbnail) return `${SUPABASE_THUMBNAIL_PREFIX}${legacyThumbnail[1]}`;
+    if (media.startsWith(SUPABASE_THUMBNAIL_PREFIX)) return media;
+  }
   if (/^https?:\/\/[^/]+\/storage\/v1\/s3\/media\//i.test(media)) {
     return media.replace(/\/storage\/v1\/s3\/media\//i, "/storage/v1/object/public/media/");
   }
@@ -75,14 +180,96 @@ export function resolveTutorMedia(value: unknown, folder: "audio" | "pdf" | "ppt
   try {
     decodedFilename = decodeURIComponent(filename);
   } catch {}
+  if (folder === "thumbnails")
+    return `${SUPABASE_THUMBNAIL_PREFIX}${encodeURIComponent(decodedFilename)}`;
   return `${SUPABASE_MEDIA_URL}/courses/${folder}/${encodeURIComponent(decodedFilename)}`;
+}
+
+export async function uploadCourseThumbnail(file: File): Promise<string> {
+  const mimeType = file.type.toLowerCase();
+  const extension = file.name.toLowerCase().split(".").pop() ?? "";
+  const supportedMimeTypes: Record<string, string> = {
+    "image/webp": "image/webp",
+    "image/png": "image/png",
+    "image/jpeg": "image/jpeg",
+    "image/jpg": "image/jpeg",
+    "image/svg+xml": "image/svg+xml",
+  };
+  const supportedExtensions: Record<string, string> = {
+    webp: "image/webp",
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    svg: "image/svg+xml",
+  };
+  const contentType = supportedMimeTypes[mimeType] ?? supportedExtensions[extension];
+  if (!contentType) {
+    throw new Error("Use a WebP, PNG, JPG, or SVG image for the course thumbnail.");
+  }
+
+  let session = readSession();
+  if (session?.refresh && (!session.access || isAccessTokenExpired(session.access))) {
+    if (!(await refreshToken())) {
+      clearStoredSession();
+      throw new Error("Your tutor session has expired. Please sign in again.");
+    }
+    session = readSession();
+  }
+  if (!session?.access || isAccessTokenExpired(session.access)) {
+    if (session?.access || session?.refresh) clearStoredSession();
+    throw new Error("Please sign in again before uploading a thumbnail.");
+  }
+
+  const { url, anonKey } = getSupabaseConfig();
+  const filename =
+    file.name
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/[^a-zA-Z0-9._-]/g, "-") || "thumbnail";
+  const objectPath = `courses/thumbnails/${crypto.randomUUID()}-${filename}`;
+  const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
+  let response: Response;
+  try {
+    response = await fetch(`${url}/storage/v1/object/${SUPABASE_THUMBNAIL_BUCKET}/${encodedPath}`, {
+      method: "POST",
+      headers: {
+        apikey: anonKey,
+        Authorization: `Bearer ${session.access}`,
+        "Content-Type": contentType,
+        "Cache-Control": "max-age=3600",
+      },
+      body: file,
+    });
+  } catch (error) {
+    throw new Error(
+      `Could not connect to Supabase Storage: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  if (!response.ok) {
+    let detail = `Storage upload failed (${response.status}).`;
+    if (response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+      try {
+        const payload = await response.json();
+        detail = payload?.message ?? payload?.error ?? payload?.error_description ?? detail;
+        if (typeof detail !== "string") detail = JSON.stringify(detail);
+      } catch {
+        detail = `Storage upload failed (${response.status}).`;
+      }
+    }
+    throw new Error(`Could not upload thumbnail: ${detail}`);
+  }
+
+  return `${url}/storage/v1/object/public/${SUPABASE_THUMBNAIL_BUCKET}/${encodedPath}`;
 }
 
 function toLessonType(rawType: string | undefined | null): string {
   const type = String(rawType ?? "video").toLowerCase();
   if (type === "article" || type === "reading") return "text";
   if (type === "project" || type === "live") return "assignment";
-  return ["text", "video", "audio", "document", "assignment", "quiz"].includes(type) ? type : "video";
+  return ["text", "video", "audio", "document", "assignment", "quiz"].includes(type)
+    ? type
+    : "video";
 }
 
 // The DB stores lesson duration as an integer number of seconds. The builder
@@ -114,8 +301,9 @@ function getStorageKey() {
 function readSession() {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(getStorageKey())
-      ?? window.sessionStorage.getItem(getStorageKey());
+    const raw =
+      window.localStorage.getItem(getStorageKey()) ??
+      window.sessionStorage.getItem(getStorageKey());
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -125,7 +313,7 @@ function readSession() {
 function writeSession(session: any | null, keepSignedIn?: boolean) {
   if (typeof window === "undefined") return;
   if (session) {
-    const persist = keepSignedIn ?? (window.localStorage.getItem(getStorageKey()) !== null);
+    const persist = keepSignedIn ?? window.localStorage.getItem(getStorageKey()) !== null;
     const storage = persist ? window.localStorage : window.sessionStorage;
     const otherStorage = persist ? window.sessionStorage : window.localStorage;
     storage.setItem(getStorageKey(), JSON.stringify(session));
@@ -137,6 +325,18 @@ function writeSession(session: any | null, keepSignedIn?: boolean) {
 }
 
 let refreshInFlight: Promise<boolean> | null = null;
+
+function isPublicApiRequest(method: string, path: string) {
+  if (method !== "GET") return false;
+  const [pathname, query] = path.split("?", 2);
+  const normalizedPath = pathname.replace(/\/+$/, "/");
+  if (normalizedPath === "/courses/" && query) return false;
+  return (
+    normalizedPath === "/health/" ||
+    normalizedPath === "/categories/" ||
+    normalizedPath === "/courses/"
+  );
+}
 
 // Cheap, synchronous, no-network check for whether a session is present.
 // Use this to decide whether it's worth calling an authenticated endpoint
@@ -152,7 +352,10 @@ export function getStoredSession() {
 
 export function clearStoredSession() {
   writeSession(null);
-  if (typeof window !== "undefined" && !window.location.pathname.replace(/\/$/, "").endsWith("/tutor")) {
+  if (
+    typeof window !== "undefined" &&
+    !window.location.pathname.replace(/\/$/, "").endsWith("/tutor")
+  ) {
     window.location.assign("/tutor");
   }
 }
@@ -163,7 +366,9 @@ export function isAccessTokenExpired(token: string | undefined) {
     const payload = token.split(".")[1];
     if (!payload) return true;
     const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const decoded = JSON.parse(atob(normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=")));
+    const decoded = JSON.parse(
+      atob(normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=")),
+    );
     return typeof decoded?.exp === "number" && decoded.exp * 1000 <= Date.now() + 30_000;
   } catch {
     return true;
@@ -171,32 +376,34 @@ export function isAccessTokenExpired(token: string | undefined) {
 }
 
 async function refreshToken(): Promise<boolean> {
-    if (refreshInFlight) return refreshInFlight;
-    refreshInFlight = refreshTokenInternal();
-    try {
-      return await refreshInFlight;
-    } finally {
-      refreshInFlight = null;
-    }
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = refreshTokenInternal();
+  try {
+    return await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
   }
+}
 
-  async function refreshTokenInternal(): Promise<boolean> {
+async function refreshTokenInternal(): Promise<boolean> {
   const session = readSession();
   if (!session?.refresh) return false;
 
   try {
-    const refreshResponse = await fetch(`${API_BASE}/auth/token/refresh/`, {
+    const { url, anonKey } = getSupabaseConfig();
+    const refreshResponse = await fetch(`${url}/auth/v1/token?grant_type=refresh_token`, {
       method: "POST",
       headers: {
+        apikey: anonKey,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ refresh: session.refresh }),
+      body: JSON.stringify({ refresh_token: session.refresh }),
     });
 
     if (!refreshResponse.ok) return false;
-    const data = await refreshResponse.json();
-    if (data?.access) {
-      writeSession({ ...session, access: data.access, refresh: data.refresh ?? session.refresh });
+    const data = (await refreshResponse.json()) as SupabaseSession;
+    if (data?.access_token) {
+      writeSession(normalizeSession(data));
       return true;
     }
     return false;
@@ -207,55 +414,64 @@ async function refreshToken(): Promise<boolean> {
 
 async function apiRequest<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   const headers = new Headers(init.headers);
-  const isLoginPath = path.includes("/auth/login/") || path.includes("/login/");
+  const method = (init.method ?? "GET").toUpperCase();
+  const publicRequest = isPublicApiRequest(method, path);
   let session = readSession();
 
-  const isPublicPath = isLoginPath || path.includes("/auth/register/") || path.includes("/auth/token/");
-
-  // Avoid sending an expired access token first. This matters for destructive
-  // requests because the backend rejects the request before the retry path can
-  // provide a fresh token.
-  if (!isLoginPath && session?.access && isAccessTokenExpired(session.access) && session.refresh) {
-    await refreshToken();
+  if (session?.access && isAccessTokenExpired(session.access) && session.refresh) {
+    const refreshed = await refreshToken();
+    if (!refreshed) {
+      if (publicRequest) writeSession(null);
+      else clearStoredSession();
+    }
     session = readSession();
   }
 
-  if (!isPublicPath && !session?.access) {
-    const authError = new Error("Your tutor session has expired. Please sign in again.") as Error & { status?: number };
-    authError.status = 401;
-    throw authError;
+  if (!session?.access || isAccessTokenExpired(session.access)) {
+    const hadSession = Boolean(session?.access || session?.refresh);
+    if (hadSession && !publicRequest) clearStoredSession();
+    if (!publicRequest) {
+      const message = hadSession
+        ? "Your tutor session has expired. Please sign in again."
+        : "Please sign in to access tutor data.";
+      const authError = new Error(message) as Error & { status?: number };
+      authError.status = 401;
+      throw authError;
+    }
   }
 
-  if (session?.access && !isPublicPath) {
+  if (session?.access && !isAccessTokenExpired(session.access)) {
     headers.set("Authorization", `Bearer ${session.access}`);
   }
-  
+
   if (!headers.has("Content-Type") && init.body && typeof init.body === "string") {
     headers.set("Content-Type", "application/json");
   }
 
   const url = `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
-  console.log(`API Request: ${init.method || 'GET'} ${url}`);
-  
+
   let response: Response;
   try {
     response = await fetch(url, {
       ...init,
       headers,
     });
-  } catch {
-    throw new Error(`The server rejected this request or did not return a CORS response. Check the backend logs for ${init.method ?? "GET"} ${path}.`);
+  } catch (error) {
+    throw new Error(
+      `Could not connect to the API for ${method} ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
-  
+
   if (!response.ok) {
-    // Don't try to refresh token on login failures
-    if (response.status === 401 && !retried && !isPublicPath) {
+    if (response.status === 401 && !retried) {
       const refreshed = await refreshToken();
       if (refreshed) {
         return apiRequest<T>(path, init, true);
       }
       clearStoredSession();
-      const authError = new Error("Your tutor session has expired. Please sign in again.") as Error & { status?: number };
+      const authError = new Error(
+        "Your tutor session has expired. Please sign in again.",
+      ) as Error & { status?: number };
       authError.status = 401;
       throw authError;
     }
@@ -271,11 +487,15 @@ async function apiRequest<T>(path: string, init: RequestInit = {}, retried = fal
       const rawText = await response.text();
       try {
         const payload = JSON.parse(rawText);
-        const rawDetail = typeof payload === "string" ? payload : payload?.detail ?? payload?.message ?? payload;
+        const rawDetail =
+          typeof payload === "string"
+            ? payload
+            : (payload?.error ?? payload?.detail ?? payload?.message ?? payload);
         detail = typeof rawDetail === "string" ? rawDetail : JSON.stringify(rawDetail);
       } catch {
         // Not JSON (e.g. an HTML error page) - fall back to the raw text.
-        const exceptionValue = rawText.match(/<pre class="exception_value">([\s\S]*?)<\/pre>/i)?.[1]
+        const exceptionValue = rawText
+          .match(/<pre class="exception_value">([\s\S]*?)<\/pre>/i)?.[1]
           ?.replace(/<[^>]+>/g, "")
           .replace(/&quot;/g, '"')
           .replace(/&#x27;|&#39;/g, "'")
@@ -287,12 +507,14 @@ async function apiRequest<T>(path: string, init: RequestInit = {}, retried = fal
       // Body couldn't be read at all - keep the default message.
     }
     const isReadOnlyMediaFailure = /read-only file system|var\/task\/media/i.test(detail);
-    const isPayloadTooLarge = response.status === 413 || /content too large|request entity too large|payload too large/i.test(detail);
+    const isPayloadTooLarge =
+      response.status === 413 ||
+      /content too large|request entity too large|payload too large/i.test(detail);
     const message = isReadOnlyMediaFailure
       ? "The server cannot store uploaded media: its deployment is using read-only local storage (/var/task/media). Configure the backend bucket storage before uploading files."
       : isPayloadTooLarge
         ? "This upload is too large for the deployed API. Use a smaller file or provide a hosted media URL, then try again."
-      : detail || `Request failed with ${response.status}`;
+        : detail || `Request failed with ${response.status}`;
     const httpError = new Error(message) as Error & { status?: number };
     if (detail === "Request failed") {
       httpError.message = `Request failed with ${response.status}`;
@@ -300,118 +522,176 @@ async function apiRequest<T>(path: string, init: RequestInit = {}, retried = fal
     httpError.status = response.status;
     throw httpError;
   }
-  
+
   if (response.status === 204) return null as T;
   return (await response.json()) as T;
 }
 
 export async function login(email: string, password: string, keepSignedIn = true) {
   const cleanEmail = email.trim();
-  const cleanPassword = password.trim();
-
-  if (!cleanEmail || !cleanPassword) {
+  if (!cleanEmail || !password) {
     throw new Error("Email and password are required");
   }
+  const data = await supabaseAuthRequest<SupabaseSession>("/token?grant_type=password", {
+    email: cleanEmail,
+    password,
+  });
+  if (!data.access_token) throw new Error("Sign-in succeeded without an access token.");
+  const session = normalizeSession(data);
+  writeSession(session, keepSignedIn);
+  return session;
+}
 
-  // Guess the right field from the input shape instead of always trying
-  // both. Previously this fired up to two /auth/login/ requests per click
-  // (email, then username) regardless of outcome - including retrying
-  // after a 500, which never helps (a server error isn't "wrong field
-  // shape") and needlessly doubles django-axes' failed-attempt counter,
-  // which can lock the account out from normal use alone.
-  const looksLikeEmail = cleanEmail.includes("@");
-  const primaryField = looksLikeEmail ? "email" : "username";
-  const fallbackField = looksLikeEmail ? "username" : "email";
-
-  async function attempt(field: "email" | "username") {
-    const session = await apiRequest<any>("/auth/login/", {
-      method: "POST",
-      body: JSON.stringify({ [field]: cleanEmail, password: cleanPassword }),
-    });
-    if (session?.access) {
-      writeSession(session, keepSignedIn);
-    }
-    return session;
+export async function register(payload: {
+  email: string;
+  password: string;
+  first_name: string;
+  second_name: string;
+}) {
+  const email = payload.email.trim();
+  const firstName = payload.first_name.trim();
+  const secondName = payload.second_name.trim();
+  if (!email || !payload.password || !firstName || !secondName) {
+    throw new Error("Email, password, first name, and second name are required.");
   }
 
-  try {
-    return await attempt(primaryField);
-  } catch (primaryError: any) {
-    // Only retry with the other field shape on an actual 400 (validation
-    // error - "wrong field for this endpoint"). Any other status (401
-    // wrong password, 403/423 locked out, 500 server error) means
-    // retrying won't help and only adds another failed attempt on record.
-    if (primaryError?.status !== 400) {
-      throw primaryError;
-    }
-    try {
-      return await attempt(fallbackField);
-    } catch {
-      throw primaryError;
-    }
-  }
+  const data = await supabaseAuthRequest<SupabaseSignUpResponse | SupabaseAuthUser>("/signup", {
+    email,
+    password: payload.password,
+    data: {
+      first_name: firstName,
+      second_name: secondName,
+      role: "Tutor",
+    },
+  });
+
+  return isSupabaseAuthUser(data) ? { user: data } : data;
 }
 
 // Rest of your api.ts functions remain the same...
 
 export async function logout() {
-  try {
-    await apiRequest("/auth/logout/", { method: "POST" });
-  } catch {}
   writeSession(null);
 }
 
-export async function getCourses() {
-  try {
-    const payload = await apiRequest<any>("/courses/mine/");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
-    return list.map((item: any) => ({
-      id: item?.id ?? item?.slug,
-      slug: item?.slug,
-      title: item?.title,
+function normalizeCourses(payload: any): ApiCourse[] {
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
+  return list.map((item: any) => {
+    const category =
+      item?.category?.name ??
+      item?.category_name ??
+      (typeof item?.category === "string" ? item.category : undefined) ??
+      "General";
+    const title = String(item?.title ?? "");
+    const price = Number(item?.price ?? 0);
+    const currency = String(item?.currency ?? "").toUpperCase();
+    return {
+      id: String(item?.id ?? item?.slug ?? ""),
+      slug: String(item?.slug ?? ""),
+      title,
       instructor: item?.instructor?.full_name ?? "Instructor",
-      instructorTitle: item?.instructor?.headline ?? "Instructor",
-      category: item?.category?.name ?? "General",
-      level: (item?.level || "beginner").toLowerCase() === "advanced" ? "Advanced" : (item?.level || "beginner").toLowerCase() === "intermediate" ? "Intermediate" : "Beginner",
-      duration: formatCourseDuration(item?.duration, "8h"),
-      students: item?.total_students ?? 0,
-      rating: Number(item?.avg_rating ?? 0),
-      reviews: Number(item?.total_reviews ?? 0),
-      certificate: Boolean(item?.has_certificate ?? true),
-      price: item?.price ? `GHS ${Number(item.price).toLocaleString()}` : "Free",
-      status: item?.status ?? "draft",
-      image: item?.title?.toLowerCase().includes("network") ? "network" : item?.title?.toLowerCase().includes("security") ? "security" : "code",
-      thumbnail: resolveTutorMedia(item?.thumbnail ?? item?.thumbnail_url ?? item?.cover_image ?? item?.image, "thumbnails") || null,
+      instructorTitle: item?.instructor?.headline ?? "Course instructor",
+      category: String(category),
+      level: String(item?.level ?? "Fundamental"),
+      duration: "",
+      students: 0,
+      rating: 0,
+      reviews: 0,
+      certificate: Boolean(
+        item?.certificate ?? item?.certificate_enabled ?? item?.has_certificate ?? false,
+      ),
+      price: price > 0 ? `${currency ? `${currency} ` : ""}${price.toLocaleString()}` : "Free",
+      status: String(item?.status ?? "Published"),
+      image: title.toLowerCase().includes("network")
+        ? "network"
+        : title.toLowerCase().includes("security")
+          ? "security"
+          : "code",
+      thumbnail:
+        resolveTutorMedia(
+          item?.thumbnail ?? item?.thumbnail_url ?? item?.cover_image ?? item?.image,
+          "thumbnails",
+        ) || null,
       color: "#15803D",
-      description: String(item?.description ?? "").trim() || String(item?.subtitle ?? "").trim(),
-      modules: Number(item?.total_modules ?? item?.module_count ?? item?.sections_count ?? item?.modules_count ?? 0),
-      lessons: Number(item?.total_lessons ?? item?.lesson_count ?? item?.lessons_count ?? 0),
+      description: String(item?.description ?? item?.summary ?? "").trim(),
+      modules: 0,
+      lessons: 0,
       raw: item,
-    }));
-  } catch {
-    return [];
-  }
+    };
+  });
+}
+
+export async function getCourses(): Promise<ApiCourse[]> {
+  return normalizeCourses(await apiRequest<any>("/courses/"));
+}
+
+export async function getTutorCourses(): Promise<ApiCourse[]> {
+  const statuses = encodeURIComponent("Draft|Published|Cancelled");
+  return normalizeCourses(await apiRequest<any>(`/courses/?status=${statuses}`));
+}
+
+export async function getPublishedTutorCourses(tutorId: string) {
+  const normalizedTutorId = tutorId.trim();
+  if (!normalizedTutorId) throw new Error("A tutor ID is required to load tutor courses.");
+
+  const courses = await getCourses();
+  return courses.filter((course) => {
+    const raw = course.raw;
+    const instructor = raw?.instructor ?? raw?.tutor;
+    const instructorId =
+      raw?.instructor_id ??
+      raw?.tutor_id ??
+      (typeof instructor === "object" && instructor !== null
+        ? (instructor as Record<string, unknown>).id
+        : instructor);
+    const status = String(raw?.status ?? "").toLowerCase();
+    return (
+      status === "published" && instructorId != null && String(instructorId) === normalizedTutorId
+    );
+  });
 }
 
 export async function getStudents() {
   const normalizeStudent = (item: any, index: number, fallbackCourse: any = {}) => {
-    const user = item?.user ?? item?.student ?? item?.learner ?? item?.profile ?? item?.user_detail ?? item ?? {};
+    const user =
+      item?.user ??
+      item?.student ??
+      item?.learner ??
+      item?.profile ??
+      item?.user_detail ??
+      item ??
+      {};
     const course = item?.course ?? item?.course_detail ?? item?.course_data ?? fallbackCourse ?? {};
-    const progressValue = typeof item?.progress === "object"
-      ? item.progress?.percentage ?? item.progress?.progress ?? item.progress?.completion_percentage
-      : item?.progress ?? item?.completion_percentage ?? item?.completion;
+    const progressValue =
+      typeof item?.progress === "object"
+        ? (item.progress?.percentage ??
+          item.progress?.progress ??
+          item.progress?.completion_percentage)
+        : (item?.progress ?? item?.completion_percentage ?? item?.completion);
     const enrolledAt = item?.enrolled_at ?? item?.created_at ?? item?.joined_at;
     return {
       id: item?.id ?? user?.id ?? `student-${index}`,
-      name: user?.full_name || [user?.first_name, user?.last_name].filter(Boolean).join(" ") || user?.username || user?.email || "Student",
+      name:
+        user?.full_name ||
+        [user?.first_name, user?.last_name].filter(Boolean).join(" ") ||
+        user?.username ||
+        user?.email ||
+        "Student",
       email: user?.email || "",
       avatar: user?.avatar ?? user?.profile_picture ?? null,
-      course: course?.title || item?.course_title || item?.course_name || fallbackCourse?.title || "Course",
+      course:
+        course?.title ||
+        item?.course_title ||
+        item?.course_name ||
+        fallbackCourse?.title ||
+        "Course",
       courseSlug: course?.slug || item?.course_slug || fallbackCourse?.slug,
       progress: Math.min(100, Math.max(0, Number(progressValue ?? 0))),
       grade: item?.grade ?? item?.final_grade ?? "—",
       status: item?.status ?? "active",
-      enrolled: enrolledAt ? new Date(enrolledAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "Recently",
+      enrolled: enrolledAt
+        ? new Date(enrolledAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+        : "Recently",
       raw: item,
     };
   };
@@ -421,7 +701,7 @@ export async function getStudents() {
     const payload = await apiRequest<any>("/enrollments/");
     const list = Array.isArray(payload)
       ? payload
-      : payload?.results ?? payload?.enrollments ?? payload?.students ?? payload?.data ?? [];
+      : (payload?.results ?? payload?.enrollments ?? payload?.students ?? payload?.data ?? []);
     enrollmentStudents = list.map((item: any, index: number) => normalizeStudent(item, index));
   } catch {
     enrollmentStudents = [];
@@ -432,14 +712,19 @@ export async function getStudents() {
     const usersPayload = await apiRequest<any>("/users/?role=student");
     const users = Array.isArray(usersPayload)
       ? usersPayload
-      : usersPayload?.results ?? usersPayload?.users ?? usersPayload?.data ?? [];
+      : (usersPayload?.results ?? usersPayload?.users ?? usersPayload?.data ?? []);
     if (users.length > 0) {
-      return users.map((item: any, index: number) => normalizeStudent({
-        ...item,
-        user: item,
-        course: item?.course ?? item?.course_detail,
-        progress: item?.progress ?? item?.completion_percentage ?? 0,
-      }, index));
+      return users.map((item: any, index: number) =>
+        normalizeStudent(
+          {
+            ...item,
+            user: item,
+            course: item?.course ?? item?.course_detail,
+            progress: item?.progress ?? item?.completion_percentage ?? 0,
+          },
+          index,
+        ),
+      );
     }
   } catch {
     // Fall through to course-embedded enrollment data.
@@ -449,12 +734,18 @@ export async function getStudents() {
     const courses = await getCourses();
     const embeddedStudents = courses.flatMap((course: any) => {
       const raw = course?.raw ?? {};
-      const records = Array.isArray(course?.students) ? course.students
-        : Array.isArray(raw.enrollments) ? raw.enrollments
-          : Array.isArray(raw.students) ? raw.students
-            : Array.isArray(raw.learners) ? raw.learners
-              : Array.isArray(raw.enrolled_students) ? raw.enrolled_students
-                : Array.isArray(raw.participants) ? raw.participants
+      const records = Array.isArray(course?.students)
+        ? course.students
+        : Array.isArray(raw.enrollments)
+          ? raw.enrollments
+          : Array.isArray(raw.students)
+            ? raw.students
+            : Array.isArray(raw.learners)
+              ? raw.learners
+              : Array.isArray(raw.enrolled_students)
+                ? raw.enrolled_students
+                : Array.isArray(raw.participants)
+                  ? raw.participants
                   : [];
 
       return records.length > 0
@@ -462,72 +753,59 @@ export async function getStudents() {
         : [];
     });
 
-    const deduped = embeddedStudents.filter((student: any, index: number, arr: any[]) =>
-      arr.findIndex((entry: any) => entry.id === student.id) === index,
+    const deduped = embeddedStudents.filter(
+      (student: any, index: number, arr: any[]) =>
+        arr.findIndex((entry: any) => entry.id === student.id) === index,
     );
-    return deduped.map((student: any, index: number) => ({ ...student, id: student.id || `student-${index}` }));
+    return deduped.map((student: any, index: number) => ({
+      ...student,
+      id: student.id || `student-${index}`,
+    }));
   } catch {
     return [];
   }
 }
 
 export async function getTutorAnalytics() {
-  try {
-    return await apiRequest<any>("/auth/me/stats/");
-  } catch {
-    return null;
-  }
+  const payload = await apiRequest<any>("/analytics/tutor/");
+  return payload?.analytics ?? payload;
 }
 
-export async function getCourseCategories() {
-  try {
-    const payload = await apiRequest<any>("/courses/categories/");
-    return Array.isArray(payload) ? payload : payload?.results ?? [];
-  } catch {
-    return [];
-  }
+export async function getCourseCategories(): Promise<CourseCategory[]> {
+  const payload = await apiRequest<CourseCategory[] | { results?: CourseCategory[] }>(
+    "/categories/",
+  );
+  const categories = Array.isArray(payload) ? payload : (payload.results ?? []);
+  return categories.map((category) => ({ ...category, id: String(category.id) }));
 }
 
-export async function createCourse(course: {
+export type CourseWritePayload = {
   title: string;
   slug: string;
+  summary: string;
   description: string;
-  subtitle?: string;
-  category: number;
-  level: string;
-  language?: string;
-  status?: string;
-  pricing: string;
-  price: string;
-  duration?: string;
+  level: "Fundamental" | "Intermediate" | "Advanced";
+  status?: "Draft" | "Published" | "Cancelled";
+  category_id?: string | null;
+  price?: number;
+  currency?: string | null;
+  thumbnail_url?: string | null;
   outcomes?: string[];
   requirements?: string[];
-  thumbnail?: File | null;
-}) {
-  const body = course.thumbnail instanceof File
-    ? Object.entries(course).reduce((form, [key, value]) => {
-      if (value === undefined || value === null || value === "") return form;
-      form.append(key, Array.isArray(value) ? JSON.stringify(value) : value instanceof File ? value : String(value));
-      return form;
-    }, new FormData())
-    : JSON.stringify(course);
-  return await apiRequest<any>("/courses/create/", {
+  certificate?: boolean;
+};
+
+export async function createCourse(course: CourseWritePayload) {
+  return await apiRequest<any>("/courses/", {
     method: "POST",
-    body,
+    body: JSON.stringify(course),
   });
 }
 
-export async function patchCourse(slug: string, data: Record<string, any>) {
-  const body = data.thumbnail instanceof File
-    ? Object.entries(data).reduce((form, [key, value]) => {
-      if (value === undefined || value === null || value === "") return form;
-      form.append(key, Array.isArray(value) ? JSON.stringify(value) : value instanceof File ? value : String(value));
-      return form;
-    }, new FormData())
-    : JSON.stringify(data);
-  return await apiRequest<any>(`/courses/${slug}/`, {
+export async function patchCourse(courseId: string, data: Partial<CourseWritePayload>) {
+  return await apiRequest<any>(`/courses/${encodeURIComponent(courseId)}/`, {
     method: "PATCH",
-    body,
+    body: JSON.stringify(data),
   });
 }
 
@@ -538,78 +816,187 @@ export async function deleteCourse(slug: string) {
 }
 
 export async function getCourse(slug: string) {
-  try {
-    const payload = await apiRequest<any>(`/courses/${slug}/`);
-    return payload ?? null;
-  } catch {
-    return null;
-  }
+  const payload = await apiRequest<any>(`/courses/${encodeURIComponent(slug)}/`);
+  return payload?.course ?? payload;
 }
 
 export async function getCourseLessons(courseSlug: string) {
-  const readItems = (payload: any) => {
-    if (Array.isArray(payload)) return payload;
-    if (Array.isArray(payload?.results)) return payload.results;
-    if (Array.isArray(payload?.lessons)) return payload.lessons;
-    if (Array.isArray(payload?.data)) return payload.data;
-    return [];
-  };
-
-  try {
-    const adminPayload = await apiRequest<any>(`/lessons/admin/course/${courseSlug}/`);
-    return readItems(adminPayload);
-  } catch {
-    try {
-    const payload = await apiRequest<any>(`/lessons/course/${courseSlug}/`);
-    return readItems(payload);
-    } catch {
-      return [];
-    }
-  }
+  const modules = await getCourseModules(courseSlug);
+  return modules.flatMap((module: any) => module.lessons ?? []);
 }
 
 export async function getCourseReviews(courseSlug: string) {
   try {
     const payload = await apiRequest<any>(`/courses/${courseSlug}/reviews/`);
-    return Array.isArray(payload) ? payload : payload?.results ?? [];
+    return Array.isArray(payload) ? payload : (payload?.results ?? []);
   } catch {
     return [];
   }
 }
 
 export async function getProfile() {
-  return await apiRequest<any>("/auth/me/");
+  const response = await apiRequest<{ profile: any }>("/me/");
+  const profile = response.profile;
+  const metadata = readSession()?.user?.metadata ?? {};
+  return {
+    ...profile,
+    first_name: metadata.first_name ?? profile?.first_name,
+    second_name: metadata.second_name ?? profile?.second_name,
+    email: readSession()?.user?.email ?? profile?.email,
+    phone: metadata.phone ?? profile?.phone,
+    country: metadata.country ?? profile?.country,
+    date_of_birth: metadata.date_of_birth ?? profile?.date_of_birth,
+    bio: metadata.bio ?? profile?.bio,
+    avatar: readSession()?.user?.avatar ?? profile?.avatar ?? null,
+  };
+}
+
+async function getProfileSession() {
+  let session = readSession();
+  if (session?.refresh && (!session.access || isAccessTokenExpired(session.access))) {
+    if (!(await refreshToken())) {
+      clearStoredSession();
+      throw new Error("Your tutor session has expired. Please sign in again.");
+    }
+    session = readSession();
+  }
+  if (!session?.access || isAccessTokenExpired(session.access)) {
+    if (session?.access || session?.refresh) clearStoredSession();
+    throw new Error(
+      session
+        ? "Your tutor session has expired. Please sign in again."
+        : "Please sign in to upload a profile photo.",
+    );
+  }
+  return session;
+}
+
+export async function uploadProfileImage(file: File): Promise<string> {
+  const session = await getProfileSession();
+  const { url, anonKey } = getSupabaseConfig();
+  return uploadProfileImageToStorage({
+    file,
+    userId: String(session.user?.id ?? ""),
+    supabaseUrl: url,
+    anonKey,
+    accessToken: session.access,
+  });
+}
+
+export async function updateProfileAvatar(avatarUrl: string): Promise<string> {
+  const session = await getProfileSession();
+  const { url, anonKey } = getSupabaseConfig();
+  const metadata = await updateSupabaseUserMetadata({
+    metadata: { avatar_url: avatarUrl },
+    supabaseUrl: url,
+    anonKey,
+    accessToken: session.access,
+  });
+  const avatar = metadata.avatar_url;
+  if (typeof avatar !== "string" || !avatar) {
+    throw new Error("Supabase Auth did not confirm the profile photo URL.");
+  }
+  session.user.avatar = avatar;
+  writeSession(session);
+  return avatar;
+}
+
+export async function updateProfileField(
+  field: string,
+  value: string,
+): Promise<{ emailPending: boolean }> {
+  const session = await getProfileSession();
+  const { url, anonKey } = getSupabaseConfig();
+  const result = await updateSupabaseUserProfile({
+    metadata: field === "email" ? {} : { [field]: value },
+    ...(field === "email" ? { email: value } : {}),
+    supabaseUrl: url,
+    anonKey,
+    accessToken: session.access,
+  });
+  session.user.metadata = { ...(session.user.metadata ?? {}), ...result.metadata };
+  if (result.email) session.user.email = result.email;
+  if (field === "first_name") session.user.first_name = value;
+  if (field === "second_name") session.user.last_name = value;
+  writeSession(session);
+  return { emailPending: field === "email" && Boolean(result.newEmail) };
 }
 
 export async function getMyCertificates() {
-  const payload = await apiRequest<any>("/certificates/mine/");
-  return (Array.isArray(payload) ? payload : payload?.results ?? payload?.certificates ?? []) as any[];
+  const payload = await apiRequest<any>("/certificates/");
+  return (
+    Array.isArray(payload)
+      ? payload
+      : (payload?.results ?? payload?.certificates ?? payload?.data ?? [])
+  ) as any[];
 }
 
-export async function getTutorEnrollments() {
-  const payload = await apiRequest<any>("/enrollments/");
-  return (Array.isArray(payload) ? payload : payload?.results ?? payload?.enrollments ?? payload?.data ?? []) as any[];
+export async function getTutorStudents() {
+  const payload = await apiRequest<any>("/tutor/students/");
+  return (
+    Array.isArray(payload)
+      ? payload
+      : (payload?.results ?? payload?.enrollments ?? payload?.students ?? payload?.data ?? [])
+  ) as any[];
 }
 
-export async function issueCertificate(data: { user_id: string; course_id: string; enrollment_id: string; number?: string }) {
-  return apiRequest<any>("/certificates/admin/issue/", {
+export async function issueCertificate(data: { user_id: string; course_id: string }) {
+  return apiRequest<any>("/certificates/", {
     method: "POST",
     body: JSON.stringify(data),
   });
 }
 
-export async function getQuizzesForCourse(courseSlug: string) {
-  const payload = await apiRequest<any>(`/quizzes/course/${courseSlug}/`);
-  return (Array.isArray(payload) ? payload : payload?.results ?? payload?.quizzes ?? []) as any[];
+export async function getQuizzesForCourse(courseId: string) {
+  const modules = await getCourseModules(courseId);
+  const quizGroups = await Promise.all(
+    modules.flatMap((module: any) =>
+      (module.lessons ?? []).map(async (lesson: any) => {
+        const payload = await apiRequest<any>(`/lessons/${encodeURIComponent(lesson.id)}/quizzes/`);
+        const quizzes = Array.isArray(payload)
+          ? payload
+          : (payload?.results ?? payload?.quizzes ?? []);
+        return quizzes.map((quiz: any) => ({ ...quiz, module_title: module.title }));
+      }),
+    ),
+  );
+  return quizGroups.flat();
 }
 
 export async function getQuizAttempts(quizId: string) {
   const payload = await apiRequest<any>(`/quizzes/${quizId}/attempts/`);
-  return (Array.isArray(payload) ? payload : payload?.results ?? payload?.attempts ?? []) as any[];
+  return (
+    Array.isArray(payload) ? payload : (payload?.results ?? payload?.attempts ?? [])
+  ) as any[];
 }
 
-export async function patchProfile(data: Record<string, any>) {
-  return await apiRequest<any>("/auth/me/", {
+export async function getModuleAssignments(moduleId: string) {
+  const payload = await apiRequest<any>(`/modules/${encodeURIComponent(moduleId)}/assignments/`);
+  return Array.isArray(payload) ? payload : (payload?.results ?? payload?.assignments ?? []);
+}
+
+export async function createModuleAssignment(
+  moduleId: string,
+  data: { questions: unknown; total_score?: number | null },
+) {
+  return apiRequest<any>(`/modules/${encodeURIComponent(moduleId)}/assignments/`, {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function getAssignmentSubmissions(assignmentId: string) {
+  const payload = await apiRequest<any>(
+    `/assignments/${encodeURIComponent(assignmentId)}/submissions/`,
+  );
+  return Array.isArray(payload) ? payload : (payload?.results ?? payload?.submissions ?? []);
+}
+
+export async function reviewAssignmentSubmission(
+  submissionId: string,
+  data: { score?: number; xp_value?: number },
+) {
+  return apiRequest<any>(`/assignment-submissions/${encodeURIComponent(submissionId)}/`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
@@ -618,16 +1005,27 @@ export async function patchProfile(data: Record<string, any>) {
 export async function getNotifications() {
   try {
     const payload = await apiRequest<any>("/notifications/");
-    return (Array.isArray(payload) ? payload : payload?.results ?? []) as any[];
+    return (Array.isArray(payload) ? payload : (payload?.results ?? [])) as any[];
   } catch {
     return [];
   }
 }
 
-export async function getForumThreads(courseSlug: string) {
+export async function getCourseForum(courseId: string) {
   try {
-    const payload = await apiRequest<any>(`/forums/${courseSlug}/threads/`);
-    return (Array.isArray(payload) ? payload : payload?.results ?? []) as any[];
+    const payload = await apiRequest<any>(`/courses/${encodeURIComponent(courseId)}/forum/`);
+    return payload?.forum ?? payload;
+  } catch {
+    return null;
+  }
+}
+
+export async function getForumDiscussions(forumId: string) {
+  try {
+    const payload = await apiRequest<any>(`/forums/${encodeURIComponent(forumId)}/discussions/`);
+    return (
+      Array.isArray(payload) ? payload : (payload?.results ?? payload?.discussions ?? [])
+    ) as any[];
   } catch {
     return [];
   }
@@ -663,146 +1061,79 @@ export async function generateCourseDescription(prompt: string) {
   }
 }
 
-export async function getCourseModules(slug: string) {
-  try {
-    const [modulePayload, lessonPayload] = await Promise.all([
-      apiRequest<any>(`/lessons/modules/course/${slug}/`).catch(() => null),
-      apiRequest<any>(`/lessons/admin/course/${slug}/`).catch(() => apiRequest<any>(`/lessons/course/${slug}/`)),
-    ]);
-    const moduleItems = Array.isArray(modulePayload) ? modulePayload : modulePayload?.results ?? modulePayload?.modules ?? modulePayload?.data ?? [];
-    const payload = lessonPayload;
-    const lessons = Array.isArray(payload) ? payload : payload?.results ?? [];
-    // `_persisted: true` marks modules that already exist in the DB (real
-    // char(32) ids) so the builder doesn't have to guess from id shape.
-    const groups = new Map<string, any>(moduleItems.map((module: any, index: number) => [String(module.id), {
-      ...module,
-      id: String(module.id),
-      title: module.title ?? `Module ${index + 1}`,
-      description: module.description ?? "",
-      module_order: Number(module.module_order ?? index + 1),
-      lessons: [],
-      _persisted: true,
-    }]));
-    lessons.forEach((lesson: any, index: number) => {
-      const sourceModule = lesson?.module ?? lesson?.section ?? lesson?.chapter;
-      const moduleId = String(typeof sourceModule === "string"
-        ? sourceModule : sourceModule?.id ?? lesson?.module_id ?? lesson?.section_id ?? "module-unassigned");
-      const group = groups.get(moduleId) ?? {
+export async function getCourseModules(courseId: string) {
+  const modulePayload = await apiRequest<any>(`/courses/${encodeURIComponent(courseId)}/modules/`);
+  const moduleItems = Array.isArray(modulePayload)
+    ? modulePayload
+    : (modulePayload?.results ?? modulePayload?.modules ?? []);
+  return Promise.all(
+    moduleItems.map(async (module: any, index: number) => {
+      const moduleId = String(module?.id ?? "");
+      const lessonPayload = await apiRequest<any>(
+        `/modules/${encodeURIComponent(moduleId)}/lessons/`,
+      );
+      const lessonItems = Array.isArray(lessonPayload)
+        ? lessonPayload
+        : (lessonPayload?.results ?? lessonPayload?.lessons ?? []);
+      return {
+        ...module,
         id: moduleId,
-        title: (typeof sourceModule === "object" ? sourceModule?.title ?? sourceModule?.name : undefined) ?? lesson?.module_title ?? "Course lessons",
-        description: typeof sourceModule === "object" ? sourceModule?.description ?? "" : "",
-        module_order: Number(lesson?.module_order ?? groups.size + 1),
-        lessons: [],
-        // This synthetic "unassigned" group isn't a real module row, so it
-        // must NOT be treated as persisted - it needs to be created on save.
-        _persisted: moduleId !== "module-unassigned",
-      };
-      group.lessons.push({
-        id: lesson?.id ?? lesson?.slug ?? `lesson-${index + 1}`,
-        title: lesson?.title ?? lesson?.name ?? `Lesson ${index + 1}`,
-        // Preserve slug/description/content so a plain save doesn't
-        // regenerate the slug or wipe out lesson content that the builder
-        // UI has no fields for editing.
-        slug: lesson?.slug ?? undefined,
-        description: lesson?.description ?? "",
-        content: lesson?.content ?? "",
-        duration: typeof lesson?.duration === "number"
-          ? formatDurationSeconds(lesson.duration)
-          : lesson?.duration ?? lesson?.length ?? "15 min",
-        type: toLessonType(lesson?.type ?? lesson?.lesson_type),
-        videoUrl: lesson?.video_url_resolved ?? lesson?.video_url ?? lesson?.video?.url ?? "",
-        videoFile: lesson?.video_file ?? lesson?.video?.url ?? "",
-        pdfFile: resolveTutorMedia(lesson?.pdf_file ?? lesson?.pdf_url ?? lesson?.pdf, "pdf"),
-        audioFile: resolveTutorMedia(lesson?.audio_file ?? lesson?.audio_url ?? lesson?.audio, "audio"),
-        pptFile: resolveTutorMedia(lesson?.ppt_file ?? lesson?.ppt_url ?? lesson?.ppt ?? lesson?.powerpoint, "ppt"),
-        thumbnail: resolveTutorMedia(lesson?.thumbnail ?? lesson?.thumbnail_url, "thumbnails"),
-        subtitleVtt: lesson?.subtitle_vtt ?? "",
-        xpReward: Number(lesson?.xp_reward ?? 10),
-        isFree: Boolean(lesson?.is_free),
-        isDrip: Boolean(lesson?.is_drip),
-        dripAfter: Number(lesson?.drip_after ?? 0),
-        isPublished: lesson?.is_published !== false,
+        title: String(module?.title ?? `Module ${index + 1}`),
+        description: String(module?.description ?? ""),
+        module_order: Number(module?.position ?? index + 1),
         _persisted: true,
-      });
-      groups.set(moduleId, group);
-    });
-    return Array.from(groups.values()).sort((left, right) => left.module_order - right.module_order);
-  } catch {
-    return [];
-  }
+        lessons: lessonItems.map((lesson: any, lessonIndex: number) => ({
+          ...lesson,
+          id: String(lesson?.id ?? ""),
+          title: String(lesson?.title ?? `Lesson ${lessonIndex + 1}`),
+          type: String(lesson?.type ?? "Video"),
+          position: Number(lesson?.position ?? lessonIndex + 1),
+          contentUrl: String(lesson?.content_url ?? ""),
+          notesText: typeof lesson?.notes?.text === "string" ? lesson.notes.text : "",
+          xpReward: Number(lesson?.xp_value ?? 0),
+          _persisted: true,
+        })),
+      };
+    }),
+  );
 }
 
-export async function createTutorModule(courseSlug: string, data: Record<string, any>) {
-  return await apiRequest<any>(`/lessons/modules/course/${courseSlug}/`, {
+export async function createTutorModule(courseId: string, data: Record<string, any>) {
+  return await apiRequest<any>(`/courses/${encodeURIComponent(courseId)}/modules/`, {
     method: "POST",
     body: JSON.stringify(data),
   });
 }
 
 export async function updateTutorModule(moduleId: string, data: Record<string, any>) {
-  return await apiRequest<any>(`/lessons/modules/${moduleId}/`, {
+  return await apiRequest<any>(`/modules/${encodeURIComponent(moduleId)}/`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
 }
 
 export async function deleteTutorModule(moduleId: string) {
-  return await apiRequest<void>(`/lessons/modules/${moduleId}/`, {
+  return await apiRequest<void>(`/modules/${encodeURIComponent(moduleId)}/`, {
     method: "DELETE",
   });
 }
 
-export async function createTutorLesson(courseSlug: string, data: Record<string, any>) {
-  return await apiRequest<any>(`/lessons/admin/course/${courseSlug}/`, {
+export async function createTutorLesson(moduleId: string, data: Record<string, any>) {
+  return await apiRequest<any>(`/modules/${encodeURIComponent(moduleId)}/lessons/`, {
     method: "POST",
-    body: lessonRequestBody(data),
+    body: JSON.stringify(data),
   });
 }
 
 export async function updateTutorLesson(lessonId: string, data: Record<string, any>) {
-  return await apiRequest<any>(`/lessons/admin/${lessonId}/`, {
+  return await apiRequest<any>(`/lessons/${encodeURIComponent(lessonId)}/`, {
     method: "PATCH",
-    body: lessonRequestBody(data),
+    body: JSON.stringify(data),
   });
-}
-
-const LESSON_FILE_FIELDS = new Set(["video_file", "pdf_file", "audio_file", "ppt_file", "thumbnail", "subtitle_vtt"]);
-
-function lessonRequestBody(data: Record<string, any>): BodyInit {
-  const fileValues = Object.values(data).some((value) => value instanceof File);
-  if (!fileValues) {
-    const jsonData = Object.fromEntries(Object.entries(data).filter(([key, value]) => !LESSON_FILE_FIELDS.has(key) || value instanceof File));
-    return JSON.stringify(jsonData);
-  }
-
-  const form = new FormData();
-  Object.entries(data).forEach(([key, value]) => {
-    if (value === undefined || value === null || value === "") return;
-    // Existing file URLs are read-only references. Only a File should be sent
-    // to a Django upload field, otherwise it returns "submitted data was not a file".
-    if (LESSON_FILE_FIELDS.has(key) && !(value instanceof File)) return;
-    form.append(key, value instanceof File ? value : Array.isArray(value) ? JSON.stringify(value) : String(value));
-  });
-  return form;
 }
 
 export async function deleteTutorLesson(lessonId: string) {
-  return await apiRequest<void>(`/lessons/admin/${lessonId}/`, {
+  return await apiRequest<void>(`/lessons/${encodeURIComponent(lessonId)}/`, {
     method: "DELETE",
-  });
-}
-
-export async function register(payload: {
-  email: string;
-  username: string;
-  password: string;
-  password2: string;
-  first_name?: string;
-  last_name?: string;
-  role?: string;
-}) {
-  return await apiRequest<any>("/auth/register/", {
-    method: "POST",
-    body: JSON.stringify(payload),
   });
 }

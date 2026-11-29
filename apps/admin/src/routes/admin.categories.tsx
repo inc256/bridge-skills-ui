@@ -1,8 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { 
-  Layers, Edit2, RefreshCw, MoreHorizontal, Plus, X, 
-  Search, BookOpen, Tag, TrendingUp, Users, Calendar,
+  Layers, Edit2, RefreshCw, MoreHorizontal, Plus, X, Search, Tag,
   CheckCircle, Trash2, Filter, Grid3x3, List
 } from "lucide-react";
 import { useEffect, useState, useCallback } from "react";
@@ -20,11 +19,6 @@ interface Category {
   name: string;
   slug?: string;
   description?: string;
-  course_count?: number;
-  total_courses?: number;
-  students?: number;
-  is_featured?: boolean;
-  is_active?: boolean;
   created_at?: string;
   updated_at?: string;
   icon?: string;
@@ -38,32 +32,27 @@ interface Toast {
 // ===================== API FUNCTIONS =====================
 
 async function getCategories(): Promise<Category[]> {
-  try {
-    const data = await apiRequest<any>('/courses/categories/');
-    const list = Array.isArray(data) ? data : data?.results || [];
-    return list;
-  } catch (error) {
-    console.error('Error fetching categories:', error);
-    throw error;
-  }
+  const data = await apiRequest<any>('/categories/');
+  const list = Array.isArray(data) ? data : data?.results || [];
+  return list;
 }
 
 async function createCategory(data: Partial<Category>): Promise<Category> {
-  return apiRequest<Category>('/courses/categories/', {
+  return apiRequest<Category>('/categories/', {
     method: 'POST',
     body: JSON.stringify(data)
   });
 }
 
 async function updateCategory(id: string, data: Partial<Category>): Promise<Category> {
-  return apiRequest<Category>(`/courses/categories/${id}/`, {
+  return apiRequest<Category>(`/categories/${id}/`, {
     method: 'PATCH',
     body: JSON.stringify(data)
   });
 }
 
 async function deleteCategory(id: string): Promise<void> {
-  return apiRequest<void>(`/courses/categories/${id}/`, {
+  return apiRequest<void>(`/categories/${id}/`, {
     method: 'DELETE'
   });
 }
@@ -132,7 +121,6 @@ interface CategoryCardProps {
 }
 
 function CategoryCard({ category, onEdit, onDelete }: CategoryCardProps) {
-  const courseCount = category.course_count || category.total_courses || 0;
   const iconMap: Record<string, string> = {
     'Networking': '🌐',
     'Cybersecurity': '🔒',
@@ -163,35 +151,15 @@ function CategoryCard({ category, onEdit, onDelete }: CategoryCardProps) {
             <div className="text-sm font-semibold truncate text-gray-900 dark:text-white">
               {category.name}
             </div>
-            {category.is_featured && (
-              <span className="shrink-0 text-[8px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400">
-                ★ Featured
-              </span>
-            )}
           </div>
+          {category.slug && (
+            <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-1 truncate">{category.slug}</p>
+          )}
           {category.description && (
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">
               {category.description}
             </p>
           )}
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            {category.is_active !== false && (
-              <span className="inline-flex items-center gap-0.5 text-[8px] sm:text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
-                <span className="w-1 h-1 rounded-full bg-green-500" />
-                Active
-              </span>
-            )}
-            <span className="inline-flex items-center gap-0.5 text-[8px] sm:text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400">
-              <BookOpen className="h-2.5 w-2.5" />
-              {courseCount} {courseCount === 1 ? 'course' : 'courses'}
-            </span>
-            {category.students && category.students > 0 && (
-              <span className="inline-flex items-center gap-0.5 text-[8px] sm:text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400">
-                <Users className="h-2.5 w-2.5" />
-                {category.students}
-              </span>
-            )}
-          </div>
         </div>
       </div>
       <div className="mt-3 flex gap-2 pt-3 border-t border-gray-100 dark:border-gray-700">
@@ -227,9 +195,8 @@ function AdminCategories() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<Partial<Category>>({
     name: '',
+    slug: '',
     description: '',
-    is_featured: false,
-    is_active: true
   });
 
   const showToast = (msg: string, ok: boolean = true) => {
@@ -257,7 +224,7 @@ function AdminCategories() {
   }, [loadCategories]);
 
   const openAddModal = () => {
-    setForm({ name: '', description: '', is_featured: false, is_active: true });
+    setForm({ name: '', slug: '', description: '' });
     setEditingCategory(null);
     setModal('add');
   };
@@ -266,9 +233,8 @@ function AdminCategories() {
     setEditingCategory(category);
     setForm({
       name: category.name,
+      slug: category.slug || '',
       description: category.description || '',
-      is_featured: category.is_featured || false,
-      is_active: category.is_active !== undefined ? category.is_active : true
     });
     setModal('edit');
   };
@@ -281,11 +247,17 @@ function AdminCategories() {
 
     setSaving(true);
     try {
+      const slug = form.slug?.trim() || (form.name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const payload = {
+        name: form.name?.trim(),
+        slug,
+        ...(form.description?.trim() ? { description: form.description.trim() } : {}),
+      };
       if (editingCategory) {
-        await updateCategory(editingCategory.id, form);
+        await updateCategory(editingCategory.id, payload);
         showToast('Category updated successfully!');
       } else {
-        await createCategory(form);
+        await createCategory(payload);
         showToast('Category created successfully!');
       }
       setModal(null);
@@ -321,9 +293,8 @@ function AdminCategories() {
 
   // Calculate stats
   const totalCategories = categories.length;
-  const activeCategories = categories.filter(c => c.is_active !== false).length;
-  const featuredCategories = categories.filter(c => c.is_featured).length;
-  const totalCourses = categories.reduce((sum, c) => sum + (c.course_count || c.total_courses || 0), 0);
+  const categoriesWithDescription = categories.filter(c => Boolean(c.description?.trim())).length;
+  const categoriesWithoutDescription = totalCategories - categoriesWithDescription;
 
   if (busy) {
     return (
@@ -356,7 +327,7 @@ function AdminCategories() {
         <div>
           <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">Categories</h1>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5 sm:mt-1">
-            {totalCategories} categories · {totalCourses} total courses
+            Manage the course categories exposed by the API
           </p>
         </div>
         <div className="flex gap-2 sm:gap-3">
@@ -373,8 +344,8 @@ function AdminCategories() {
       {/* Stats Row */}
       <div className="grid grid-cols-3 gap-2 sm:gap-3 md:gap-4">
         <StatCard icon={Tag} value={totalCategories} label="Total Categories" color="blue" iconColor="blue" />
-        <StatCard icon={CheckCircle} value={activeCategories} label="Active" color="green" iconColor="green" />
-        <StatCard icon={TrendingUp} value={featuredCategories} label="Featured" color="purple" iconColor="purple" />
+        <StatCard icon={CheckCircle} value={categoriesWithDescription} label="With Description" color="green" iconColor="green" />
+        <StatCard icon={Tag} value={categoriesWithoutDescription} label="Without Description" color="purple" iconColor="purple" />
       </div>
 
       {/* Search */}
@@ -452,6 +423,15 @@ function AdminCategories() {
               />
             </div>
             <div>
+              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Slug</label>
+              <input
+                value={form.slug || ''}
+                onChange={handleChange('slug')}
+                placeholder="auto-generated-from-name"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+              />
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Description</label>
               <textarea
                 value={form.description || ''}
@@ -460,26 +440,6 @@ function AdminCategories() {
                 placeholder="Brief description of the category..."
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all resize-none"
               />
-            </div>
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.is_featured || false}
-                  onChange={handleChange('is_featured')}
-                  className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                />
-                Featured Category
-              </label>
-              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.is_active !== false}
-                  onChange={handleChange('is_active')}
-                  className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                />
-                Active
-              </label>
             </div>
             <div className="flex gap-3 pt-2 justify-end">
               <button

@@ -11,10 +11,12 @@ export function StudentAuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [isRegistering, setIsRegistering] = useState(false);
-  const [fullName, setFullName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [secondName, setSecondName] = useState("");
   const [isClient, setIsClient] = useState(false);
 
   useEffect(() => {
@@ -24,10 +26,11 @@ export function StudentAuthPage() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setNotice(null);
     setLoading(true);
     
     try {
-      if (!email.trim() || !password.trim() || (isRegistering && !fullName.trim())) {
+      if (!email.trim() || !password || (isRegistering && (!firstName.trim() || !secondName.trim()))) {
         setError(isRegistering ? "Please complete all required fields." : "Please enter both email and password.");
         setLoading(false);
         return;
@@ -35,21 +38,20 @@ export function StudentAuthPage() {
 
       try {
         if (isRegistering) {
-          const [first_name, ...lastNameParts] = fullName.trim().split(/\s+/);
           const session = await register({
             email: email.trim(),
-            username: email.trim().split("@")[0],
             password,
-            password2: password,
-            first_name,
-            last_name: lastNameParts.join(" "),
-            role: "student",
+            first_name: firstName,
+            second_name: secondName,
           }, keepSignedIn);
-          if (session?.access) {
+          if (session && "access" in session && session.access) {
             const profile = await getProfile();
             setUser(profile);
           } else {
-            await authLogin(email.trim(), password, keepSignedIn);
+            setNotice("Sign-up received. Check your email for a confirmation link, then sign in.");
+            setIsRegistering(false);
+            setPassword("");
+            return;
           }
         } else {
           await authLogin(email.trim(), password, keepSignedIn);
@@ -103,6 +105,7 @@ export function StudentAuthPage() {
               onClick={() => {
                 setIsRegistering(false);
                 setError(null);
+                setNotice(null);
               }}
             >
               Log In
@@ -115,6 +118,7 @@ export function StudentAuthPage() {
               onClick={() => {
                 setIsRegistering(true);
                 setError(null);
+                setNotice(null);
               }}
             >
               Sign Up
@@ -124,14 +128,29 @@ export function StudentAuthPage() {
           <form className="auth-form" onSubmit={handleSubmit}>
             {isRegistering && (
               <div className="auth-input-group">
-                <label htmlFor="student-auth-name">Full Name</label>
+                <label htmlFor="student-auth-first-name">First Name</label>
                 <input
-                  id="student-auth-name"
+                  id="student-auth-first-name"
                   type="text"
-                  value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
-                  placeholder="John Doe"
-                  autoComplete="name"
+                  value={firstName}
+                  onChange={(event) => setFirstName(event.target.value)}
+                  placeholder="John"
+                  autoComplete="given-name"
+                  required
+                />
+              </div>
+            )}
+
+            {isRegistering && (
+              <div className="auth-input-group">
+                <label htmlFor="student-auth-second-name">Second Name</label>
+                <input
+                  id="student-auth-second-name"
+                  type="text"
+                  value={secondName}
+                  onChange={(event) => setSecondName(event.target.value)}
+                  placeholder="Doe"
+                  autoComplete="family-name"
                   required
                 />
               </div>
@@ -162,6 +181,12 @@ export function StudentAuthPage() {
                 required
               />
             </div>
+
+            {notice && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800" role="status">
+                {notice}
+              </div>
+            )}
 
             {error && (
               <div className="auth-error" role="alert">

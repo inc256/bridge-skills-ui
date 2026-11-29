@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useState, useEffect, useCallback } from "react";
 // Import the authenticated apiRequest from lib/api
-import { apiRequest } from "@/lib/api";
+import { apiRequest, getCurrentUser, updateProfileAvatar, uploadProfileImage } from "@/lib/api";
 import { ThemeSettings } from "@/components/theme-provider";
 
 export const Route = createFileRoute("/admin/settings")({
@@ -34,6 +34,7 @@ interface UserProfile {
   is_verified: boolean;
   updated_at: string;
   full_name?: string;
+  avatar?: string | null;
 }
 
 interface PlatformConfig {
@@ -197,6 +198,7 @@ function AdminSettings() {
   const [cfgBusy, setCfgBusy] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [saving, setSaving] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
 
   // Profile form
@@ -208,7 +210,8 @@ function AdminSettings() {
     phone: '', 
     website: '', 
     linkedin: '', 
-    twitter: '' 
+    twitter: '',
+    avatar: '',
   });
   const [pw, setPw] = useState({ old_password: '', new_password: '', confirm: '' });
 
@@ -223,7 +226,7 @@ function AdminSettings() {
 
   const loadUser = async () => {
     try {
-      const data = await apiRequest<UserProfile>('/auth/me/');
+      const data = await getCurrentUser() as UserProfile;
       setUser(data);
       if (data) {
         setForm({
@@ -234,7 +237,8 @@ function AdminSettings() {
           phone: data.phone || '',
           website: data.website || '',
           linkedin: data.linkedin || '',
-          twitter: data.twitter || ''
+          twitter: data.twitter || '',
+          avatar: data.avatar || '',
         });
       }
     } catch (err) {
@@ -278,6 +282,23 @@ function AdminSettings() {
       showToast('Failed to save profile', false);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleProfileImageUpload = async (file: File) => {
+    setAvatarUploading(true);
+    try {
+      const uploadedUrl = await uploadProfileImage(file);
+      const avatar = await updateProfileAvatar(uploadedUrl);
+      setForm((current) => ({ ...current, avatar }));
+      setUser((current) => current ? { ...current, avatar } : current);
+      window.dispatchEvent(new CustomEvent("profile-avatar-updated", { detail: avatar }));
+      showToast('Profile photo saved.');
+    } catch (error) {
+      console.error('Could not upload admin profile photo:', error);
+      showToast(error instanceof Error ? error.message : 'Could not upload profile photo', false);
+    } finally {
+      setAvatarUploading(false);
     }
   };
 
@@ -459,9 +480,13 @@ function AdminSettings() {
               
               <Section title="Personal Information" icon={User}>
                 <div className="flex items-center gap-4 mb-6">
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white text-xl sm:text-2xl font-bold shadow-sm">
-                    {(user?.full_name || user?.first_name || '?')[0].toUpperCase()}
-                  </div>
+                  {form.avatar || user?.avatar ? (
+                    <img src={form.avatar || user?.avatar || ""} alt="Your profile" className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover shadow-sm" />
+                  ) : (
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white text-xl sm:text-2xl font-bold shadow-sm">
+                      {(user?.full_name || user?.first_name || '?')[0].toUpperCase()}
+                    </div>
+                  )}
                   <div>
                     <p className="text-base font-bold text-gray-900 dark:text-white">
                       {user?.full_name || user?.username}
@@ -471,6 +496,22 @@ function AdminSettings() {
                     </p>
                   </div>
                 </div>
+                <label className="mb-6 flex max-w-md flex-col gap-2 text-xs font-semibold text-gray-700 dark:text-gray-300">
+                  <span>Profile photo</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={avatarUploading}
+                    onChange={(event) => {
+                      const input = event.currentTarget;
+                      const file = input.files?.[0];
+                      input.value = '';
+                      if (file) void handleProfileImageUpload(file);
+                    }}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:font-medium file:text-blue-700 dark:border-gray-600 dark:bg-gray-800"
+                  />
+                </label>
+                {avatarUploading && <p role="status" className="mb-4 text-sm text-blue-600">Uploading profile photo...</p>}
                 
                 <form onSubmit={saveProfile} className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -558,7 +599,7 @@ function AdminSettings() {
                   <div className="flex justify-end">
                     <button 
                       type="submit" 
-                      disabled={saving} 
+                      disabled={saving || avatarUploading}
                       className={`px-5 py-2 rounded-lg text-sm font-semibold text-white transition-all ${
                         saving ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 shadow-sm hover:shadow-md'
                       }`}

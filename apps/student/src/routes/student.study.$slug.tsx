@@ -5,17 +5,18 @@ import {
   Lock, ChevronUp, List, X, Star, Clock,
 } from "lucide-react";
 import { useEffect, useState, useMemo, useRef } from "react";
-import { setSelectedCourseSlug } from "@/lib/student-onboarding";
 import { getLocalStudyProgress, getLocalStudyState, saveLocalLessonPosition, saveLocalStudyState } from "@/lib/study-progress";
-import type { Course } from "@/lib/api";
 import {
-  getMockCourse,
-  getMockCourseModules,
-  getMockQuiz,
-  getMockQuizzesForCourse,
-  scoreMockQuiz,
-  type MockModule,
-} from "@/lib/mock-course-data";
+  getCourse,
+  getCourses,
+  getCourseModules,
+  getLessonProgress,
+  getQuiz,
+  getQuizzesForLesson,
+  markLessonComplete,
+  submitQuizAnswers,
+  type Course,
+} from "@/lib/api";
 import { AudioPlayer } from "@/components/audio-player";
 import { PdfViewer } from "@/components/pdf-viewer";
 import { PptViewer } from "@/components/ppt-viewer";
@@ -28,10 +29,26 @@ function getMockMediaUrl(value: unknown) {
 }
 
 export const Route = createFileRoute("/student/study/$slug")({
-  loader: ({ params }) => {
-    const course = getMockCourse(params.slug);
-    if (!course) throw notFound();
-    return { course, modules: getMockCourseModules(params.slug), enrollmentProgress: course.progress ?? 0 };
+  loader: async ({ params }) => {
+    const courses = await getCourses();
+    const listedCourse = courses.find((course) => course.slug === params.slug);
+    if (!listedCourse) throw notFound();
+    const [course, modules, progressRecords] = await Promise.all([
+      getCourse(listedCourse.id),
+      getCourseModules(listedCourse.id),
+      getLessonProgress(),
+    ]);
+    const completedLessonIds = new Set(progressRecords
+      .filter((record: any) => Boolean(record.completed_at ?? record.completed))
+      .map((record: any) => String(record.lesson_id ?? record.lesson?.id ?? "")));
+    const loadedModules = modules.map((module: any) => ({
+      ...module,
+      lessons: module.lessons.map((lesson: any) => ({
+        ...lesson,
+        completed: lesson.completed || completedLessonIds.has(String(lesson.id)),
+      })),
+    }));
+    return { course, modules: loadedModules, enrollmentProgress: 0 };
   },
   component: StudyInterface,
 });
@@ -39,7 +56,7 @@ export const Route = createFileRoute("/student/study/$slug")({
 function StudyInterface() {
   const loaderData = Route.useLoaderData();
   const course: Course = loaderData.course;
-  const initialModules: MockModule[] = loaderData.modules;
+  const initialModules: any[] = loaderData.modules;
   const enrollmentProgress: number = loaderData.enrollmentProgress;
   const [showOutline, setShowOutline] = useState(true);
   const [activeTab, setActiveTab] = useState<"Overview" | "Notes" | "Announcements" | "Reviews" | "Learning tools">("Overview");
@@ -50,6 +67,7 @@ function StudyInterface() {
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
   const [quizResult, setQuizResult] = useState<any>(null);
   const [loadingQuiz, setLoadingQuiz] = useState(false);
+  const [quizError, setQuizError] = useState<string | null>(null);
 
   // Video player state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -91,9 +109,6 @@ function StudyInterface() {
         completed: lesson.completed || completedLessonIds.has(lesson.id),
       })),
     })));
-    setSelectedCourseSlug(course.slug);
-    setQuizzes(getMockQuizzesForCourse(course.slug));
-
     const hasYoutubeLesson = initialModules.some((module) => (
       module.lessons.some((lesson) => /(?:youtube\.com|youtu\.be)/i.test(String(lesson.video_url ?? "")))
     ));
@@ -181,6 +196,30 @@ function StudyInterface() {
   }, [currentLessonId, lessonList]);
 
   useEffect(() => {
+    setActiveQuiz(null);
+    setQuizAnswers({});
+    setQuizResult(null);
+    setQuizError(null);
+    if (!currentLessonId) {
+      setQuizzes([]);
+      return;
+    }
+    let active = true;
+    getQuizzesForLesson(currentLessonId)
+      .then((items) => {
+        if (active) setQuizzes(items);
+      })
+      .catch((cause: unknown) => {
+        if (!active) return;
+        setQuizzes([]);
+        setQuizError(cause instanceof Error ? cause.message : "Could not load this lesson's quizzes.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentLessonId]);
+
+  useEffect(() => {
     if (!currentLessonId) return;
     const saveLatestPosition = () => {
       const position = lastKnownPositionRef.current;
@@ -221,8 +260,8 @@ function StudyInterface() {
     }
   }, [course.slug, currentLessonIndex, pct]);
 
-  // Select the lesson presentation from the mock curriculum.
-  const lessonType = currentLesson?.type?.toLowerCase() || "video";
+  const rawLessonType = currentLesson?.type?.toLowerCase() || "video";
+  const lessonType = rawLessonType === "pdf" || rawLessonType === "ppt" ? "document" : rawLessonType;
 
   const getVideoInfo = (url: string | undefined) => {
     if (!url) return null;
@@ -501,23 +540,24 @@ function StudyInterface() {
     if (isCompleting) return false;
     setIsCompleting(true);
     setCompletionError(null);
+    const completedLessonIds = new Set(getLocalStudyState(course.slug).completedLessonIds ?? []);
+    completedLessonIds.add(currentLesson.id);
+    saveLocalStudyState(course.slug, { completedLessonIds: [...completedLessonIds] });
+    setModules((prevModules) => prevModules.map((mod) => ({
+      ...mod,
+      lessons: (mod.lessons ?? []).map((lesson: any) =>
+        lesson.id === currentLesson.id ? { ...lesson, completed: true } : lesson
+      ),
+    })));
     try {
-      const completedLessonIds = new Set(getLocalStudyState(course.slug).completedLessonIds ?? []);
-      completedLessonIds.add(currentLesson.id);
-      saveLocalStudyState(course.slug, { completedLessonIds: [...completedLessonIds] });
-      setModules((prevModules) => prevModules.map((mod) => ({
-        ...mod,
-        lessons: (mod.lessons ?? []).map((lesson: any) =>
-          lesson.id === currentLesson.id ? { ...lesson, completed: true } : lesson
-        ),
-      })));
+      await markLessonComplete(currentLesson.id);
       const lessonXp = Math.max(0, Number(currentLesson.xp_reward ?? currentLesson.xp ?? 0));
-      setXpRewardMessage(`Lesson complete. +${lessonXp} XP`);
+      setXpRewardMessage(lessonXp > 0 ? `Lesson complete. +${lessonXp} XP` : "Lesson complete.");
       return true;
     } catch (completionFailure) {
-      setCompletionError(completionFailure instanceof Error ? completionFailure.message : "Unable to save demo progress on this device.");
-      setXpRewardMessage("Lesson progress was not saved on this device. Please try again.");
-      return false;
+      setCompletionError(completionFailure instanceof Error ? completionFailure.message : "Lesson progress could not be saved to the server. Your local progress was saved.");
+      setXpRewardMessage("Lesson marked complete locally. We could not sync it to the server yet.");
+      return true;
     } finally {
       setIsCompleting(false);
     }
@@ -646,19 +686,37 @@ function StudyInterface() {
 
   const startQuiz = async (quizId: string) => {
     setLoadingQuiz(true);
-    const quiz = getMockQuiz(quizId);
-    setActiveQuiz(quiz);
+    setQuizError(null);
     setQuizAnswers({});
     setQuizResult(null);
-    setLoadingQuiz(false);
+    try {
+      const quiz = await getQuiz(quizId);
+      if (!quiz) {
+        setQuizError("This quiz could not be loaded.");
+        setActiveQuiz(null);
+        return;
+      }
+      setActiveQuiz(quiz);
+    } catch (cause) {
+      setQuizError(cause instanceof Error ? cause.message : "Could not load this quiz.");
+      setActiveQuiz(null);
+    } finally {
+      setLoadingQuiz(false);
+    }
   };
 
   const submitQuiz = async () => {
     if (!activeQuiz) return;
     setLoadingQuiz(true);
-    const result = scoreMockQuiz(activeQuiz, quizAnswers);
-    setQuizResult(result);
-    setLoadingQuiz(false);
+    setQuizError(null);
+    try {
+      const result = await submitQuizAnswers(activeQuiz.id, quizAnswers);
+      setQuizResult(result);
+    } catch (cause) {
+      setQuizError(cause instanceof Error ? cause.message : "Could not submit quiz answers.");
+    } finally {
+      setLoadingQuiz(false);
+    }
   };
 
   useEffect(() => {
@@ -751,6 +809,9 @@ function StudyInterface() {
               <span className="text-xs text-white/50">Quiz</span>
               <span className="text-xs bg-white/10 px-2 py-0.5 rounded-full">Ready</span>
             </div>
+            {quizError && !activeQuiz && (
+              <div className="mb-3 rounded-2xl border border-red-400/20 bg-red-400/10 p-3 text-sm text-red-200">{quizError}</div>
+            )}
             {quizzes.length > 0 ? (
               <div className="space-y-3">
                 {quizzes.map((quiz) => (
@@ -760,16 +821,16 @@ function StudyInterface() {
                     className="w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-left transition hover:bg-white/10"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">{quiz.title ?? quiz.name ?? "Course quiz"}</span>
+                      <span className="text-sm font-medium">{quiz.title ?? "Course quiz"}</span>
                       <span className="text-xs text-white/50">Start →</span>
                     </div>
-                    <p className="mt-1 text-sm text-white/60 line-clamp-2">{quiz.description ?? quiz.summary ?? "Test your understanding."}</p>
+                    <p className="mt-1 text-sm text-white/60 line-clamp-2">{quiz.description ?? "Test your understanding."}</p>
                   </button>
                 ))}
               </div>
-            ) : (
-              <div className="text-center text-white/60">No quizzes available.</div>
-            )}
+            ) : !quizError ? (
+              <div className="text-center text-white/60">No quizzes available for this lesson.</div>
+            ) : null}
             {activeQuiz && (
               <div className="mt-4 space-y-4">
                 {activeQuiz.questions.map((question: any, qi: number) => (
@@ -792,12 +853,24 @@ function StudyInterface() {
                     </div>
                   </div>
                 ))}
+                {quizError && (
+                  <div className="rounded-2xl border border-red-400/20 bg-red-400/10 p-4 text-sm text-red-200">
+                    {quizError}
+                  </div>
+                )}
                 {quizResult && (
                   <div className="rounded-2xl border border-blue-400/20 bg-blue-400/5 p-4 text-sm text-blue-300">
-                    <div className="font-semibold">Quiz submitted!</div>
-                    <div className="mt-1">{quizResult?.message ?? "Your answers have been submitted."}</div>
+                    <div className="font-semibold">{quizResult?.is_passed || quizResult?.passed ? "Quiz passed" : "Quiz submitted"}</div>
+                    <div className="mt-1">
+                      {quizResult?.message ?? (quizResult?.is_passed || quizResult?.passed ? "You passed this quiz." : "Your answers have been submitted.")}
+                    </div>
                     {quizResult?.score !== undefined && (
-                      <div className="mt-2 font-bold">Score: {quizResult.score}%</div>
+                      <div className="mt-2 font-bold">
+                        Score: {quizResult.score}{typeof quizResult.score === "number" && quizResult.score <= 1 ? "%" : typeof quizResult.score === "number" && quizResult.score <= 100 ? "%" : ""}
+                      </div>
+                    )}
+                    {quizResult?.total_qns !== undefined && (
+                      <div className="mt-1 text-xs text-blue-200/80">Questions: {quizResult.total_qns}</div>
                     )}
                   </div>
                 )}
@@ -807,13 +880,14 @@ function StudyInterface() {
                     disabled={loadingQuiz}
                     className="rounded-xl bg-primary px-5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
                   >
-                    Submit answers
+                    {loadingQuiz ? "Submitting..." : "Submit answers"}
                   </button>
                   <button
                     onClick={() => {
                       setActiveQuiz(null);
                       setQuizAnswers({});
                       setQuizResult(null);
+                      setQuizError(null);
                     }}
                     className="rounded-xl border border-white/10 px-5 py-2 text-sm font-medium hover:bg-white/5"
                   >

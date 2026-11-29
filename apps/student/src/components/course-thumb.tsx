@@ -1,5 +1,6 @@
-const SUPABASE_MEDIA_URL = "https://xcxuhqghaddopvzhapgw.supabase.co/storage/v1/object/public/media";
-const SUPABASE_THUMBNAIL_PREFIX = `${SUPABASE_MEDIA_URL}/courses/thumbnails/`;
+import { useEffect, useState } from "react";
+
+const SUPABASE_THUMBNAIL_PREFIX = "https://fsncymdbnxvcmnogzixt.supabase.co/storage/v1/object/public/Course_Thumbnails/courses/thumbnails/";
 export function resolveCourseThumbnail(value?: unknown) {
   const thumbnail = typeof value === "string"
     ? value.trim()
@@ -31,14 +32,20 @@ export function resolveCourseThumbnail(value?: unknown) {
 export function CourseThumb({ variant, color = "#15803D", thumbnail, title, className }: { variant: string; color?: string; thumbnail?: string | null; title?: string; className?: string }) {
   const bg = typeof color === "string" && color.trim() ? color.trim() : "#15803D";
   const safeThumbnail = resolveCourseThumbnail(thumbnail);
+  const [thumbnailFailed, setThumbnailFailed] = useState(false);
+
+  useEffect(() => {
+    setThumbnailFailed(false);
+  }, [safeThumbnail]);
+  const showThumbnail = Boolean(safeThumbnail && !thumbnailFailed);
 
   return (
     <div
       className={`relative w-full overflow-hidden ${className ?? "aspect-[16/10]"}`}
       style={{ backgroundColor: bg }}
     >
-      {safeThumbnail ? <img src={safeThumbnail} alt={title ?? "Course thumbnail"} className="absolute inset-0 h-full w-full object-cover" /> : null}
-      {!safeThumbnail && <svg viewBox="0 0 400 250" className="absolute inset-0 h-full w-full opacity-90">
+      {showThumbnail ? <img src={safeThumbnail ?? undefined} alt={title ?? "Course thumbnail"} onError={() => setThumbnailFailed(true)} className="absolute inset-0 h-full w-full object-cover" /> : null}
+      {!showThumbnail && <svg viewBox="0 0 400 250" className="absolute inset-0 h-full w-full opacity-90">
         {variant === "network" && (
           <g stroke="white" strokeOpacity="0.35" fill="none">
             <circle cx="80" cy="80" r="6" fill="white" fillOpacity="0.9" />

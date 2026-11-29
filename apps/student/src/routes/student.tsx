@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { BarChart3, FileText, LayoutDashboard, Library, MessageCircle, User } from "lucide-react";
 import { PortalShell } from "@/components/portal-shell";
 import { StudentAuthPage } from "@/components/student-auth-page";
-import { apiRequest, logout as apiLogout } from "@/lib/api";
+import { getProfile, logout as apiLogout } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { countryDisplayName } from "../../../countries";
+import { StudentDashboardSkeleton } from "@/components/student-dashboard-skeleton";
 
 export const Route = createFileRoute("/student")({
   head: () => ({
@@ -23,7 +25,11 @@ const NAV_SECTIONS = [
   {
     label: "",
     items: [
-      { label: "Dashboard", to: "/student/dashboard", icon: <LayoutDashboard className="h-4 w-4" /> },
+      {
+        label: "Dashboard",
+        to: "/student/dashboard",
+        icon: <LayoutDashboard className="h-4 w-4" />,
+      },
       { label: "Courses", to: "/student/explore", icon: <Library className="h-4 w-4" /> },
     ],
   },
@@ -39,7 +45,11 @@ const NAV_SECTIONS = [
     label: "Profile",
     dividerBefore: true,
     items: [
-      { label: "Stats & Activities", to: "/student/achievements", icon: <BarChart3 className="h-4 w-4" /> },
+      {
+        label: "Stats & Activities",
+        to: "/student/achievements",
+        icon: <BarChart3 className="h-4 w-4" />,
+      },
       { label: "Profile", to: "/student/profile", icon: <User className="h-4 w-4" /> },
     ],
   },
@@ -48,8 +58,9 @@ const NAV_SECTIONS = [
 function StudentLayout() {
   const router = useRouter();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const normalizedPath = pathname !== "/" && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-  
+  const normalizedPath =
+    pathname !== "/" && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+
   const { user, isLoading } = useAuth();
   const [checking, setChecking] = useState(true);
 
@@ -69,7 +80,7 @@ function StudentLayout() {
         // If user is already loaded from auth context, use it
         if (user) {
           // Check if user has the correct role
-          if (!ALLOWED_ROLES.includes(user.role ?? "")) {
+          if (!ALLOWED_ROLES.includes(user.role?.toLowerCase() ?? "")) {
             await router.navigate({ to: "/student" });
           }
           if (!cancelled) setChecking(false);
@@ -78,21 +89,21 @@ function StudentLayout() {
 
         // Otherwise fetch from API
         try {
-          const me = await apiRequest<any>('/auth/me/');
+          const me = await getProfile();
           if (cancelled) return;
 
-          if (!me || !ALLOWED_ROLES.includes(me.role)) {
+          if (!me || !ALLOWED_ROLES.includes(String(me.role ?? "").toLowerCase())) {
             await router.navigate({ to: "/student" });
             return;
           }
         } catch (error) {
-          console.error('Auth check failed:', error);
+          console.error("Auth check failed:", error);
           if (!cancelled) {
             await router.navigate({ to: "/student" });
           }
         }
       } catch (error) {
-        console.error('Auth check failed:', error);
+        console.error("Auth check failed:", error);
         if (!cancelled) {
           await router.navigate({ to: "/student" });
         }
@@ -111,7 +122,7 @@ function StudentLayout() {
     try {
       await apiLogout();
     } catch (error) {
-      console.error('Logout error:', error);
+      console.error("Logout error:", error);
     }
     await router.navigate({ to: "/student" });
   };
@@ -124,11 +135,8 @@ function StudentLayout() {
   // Still verifying the session
   if (checking || isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50 dark:bg-gray-900 text-sm text-gray-500 dark:text-gray-400">
-        <div className="flex flex-col items-center gap-4">
-          <div className="animate-spin rounded-full h-8 w-8 border-3 border-gray-200 dark:border-gray-700 border-t-emerald-600"></div>
-          <span>Loading your dashboard…</span>
-        </div>
+      <div className="min-h-screen bg-card p-4 sm:p-6">
+        <StudentDashboardSkeleton />
       </div>
     );
   }
@@ -139,10 +147,24 @@ function StudentLayout() {
   }
 
   // Prepare user data for PortalShell
+  const studentName =
+    user.full_name ||
+    [user.first_name, user.second_name ?? user.last_name].filter(Boolean).join(" ") ||
+    user.username ||
+    user.email ||
+    "Student";
   const studentUser = {
-    name: "Mubarak Luutu",
-    role: "Student",
-    initials: "ML",
+    name: studentName,
+    role: user.role || "Student",
+    initials: studentName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? "")
+      .join("")
+      .toUpperCase(),
+    email: user.email,
+    avatar: user.avatar,
+    country: countryDisplayName(String(user.country ?? "")),
   };
 
   // For all other /student/* routes, show the PortalShell

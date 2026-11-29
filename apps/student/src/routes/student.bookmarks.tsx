@@ -1,14 +1,26 @@
 // apps/student/src/routes/student.bookmarks.tsx
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
-import { AlertCircle, BookMarked, Trash2, Heart, BookOpen, TrendingUp, Clock, Users, Star } from "lucide-react";
+import { StudentPageSkeleton } from "@/components/student-page-skeleton";
+import {
+  AlertCircle,
+  BookMarked,
+  Trash2,
+  Heart,
+  BookOpen,
+  TrendingUp,
+  Clock,
+  Users,
+  Star,
+} from "lucide-react";
 import { useEffect, useState } from "react";
-import { getLocalWishlistCourses, removeLocalWishlist } from "@/lib/api";
+import { getCourses, getSavedLiveCourses, removeLocalWishlist } from "@/lib/api";
 import type { Course } from "@/lib/api";
 import { CourseThumb } from "@/components/course-thumb";
 
 export const Route = createFileRoute("/student/bookmarks")({
   component: Bookmarks,
+  pendingComponent: () => <StudentPageSkeleton />,
 });
 
 interface WishlistItem {
@@ -28,21 +40,19 @@ function Bookmarks() {
       setIsLoading(true);
       setError(null);
       try {
-        const data = getLocalWishlistCourses();
-        // If the API returns courses directly, wrap them in wishlist items
+        const data = getSavedLiveCourses(await getCourses());
         if (Array.isArray(data)) {
-          const wishlistItems = data.map((course, index) => ({
-            id: course.id || `item-${index}`,
+          const wishlistItems = data.map((course) => ({
+            id: course.id,
             course: course,
-            created_at: new Date().toISOString()
           }));
           setItems(wishlistItems);
         } else {
           setItems([]);
         }
       } catch (err) {
-        console.error('Failed to load bookmarks:', err);
-        setError('Could not load bookmarks. Please try again.');
+        console.error("Failed to load bookmarks:", err);
+        setError("Could not load bookmarks. Please try again.");
         setItems([]);
       } finally {
         setIsLoading(false);
@@ -55,9 +65,9 @@ function Bookmarks() {
     setRemoving(courseSlug);
     try {
       removeLocalWishlist(courseSlug);
-      setItems(prev => prev.filter(item => item.course.slug !== courseSlug));
+      setItems((prev) => prev.filter((item) => item.course.slug !== courseSlug));
     } catch (err) {
-      console.error('Failed to remove bookmark:', err);
+      console.error("Failed to remove bookmark:", err);
     } finally {
       setRemoving(null);
     }
@@ -65,22 +75,15 @@ function Bookmarks() {
 
   const getLevelColor = (level: string) => {
     const colors: Record<string, string> = {
-      beginner: 'bg-emerald-50 text-emerald-600',
-      intermediate: 'bg-amber-50 text-amber-600',
-      advanced: 'bg-red-50 text-red-600'
+      beginner: "bg-emerald-50 text-emerald-600",
+      intermediate: "bg-amber-50 text-amber-600",
+      advanced: "bg-red-50 text-red-600",
     };
-    return colors[level?.toLowerCase()] || 'bg-gray-50 text-gray-600';
+    return colors[level?.toLowerCase()] || "bg-gray-50 text-gray-600";
   };
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="flex flex-col items-center gap-4">
-          <PageSkeleton rows={4} />
-          <p className="text-xs sm:text-sm text-gray-500">Loading bookmarks...</p>
-        </div>
-      </div>
-    );
+    return <StudentPageSkeleton />;
   }
 
   if (error) {
@@ -89,7 +92,7 @@ function Bookmarks() {
         <div className="text-center max-w-md p-6 bg-red-50 rounded-xl">
           <AlertCircle className="mx-auto mb-4 h-10 w-10 text-red-500" />
           <p className="text-gray-700 mb-2">{error}</p>
-          <button 
+          <button
             onClick={() => window.location.reload()}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
           >
@@ -138,9 +141,7 @@ function Bookmarks() {
                 <TrendingUp className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               </div>
               <div>
-                <p className="text-lg sm:text-xl font-bold text-gray-900">
-                  {items.reduce((sum, item) => sum + (item.course.students || 0), 0)}
-                </p>
+                <p className="text-lg sm:text-xl font-bold text-gray-900">—</p>
                 <p className="text-[10px] sm:text-xs text-gray-500">Students</p>
               </div>
             </div>
@@ -151,11 +152,7 @@ function Bookmarks() {
                 <Star className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               </div>
               <div>
-                <p className="text-lg sm:text-xl font-bold text-gray-900">
-                  {items.length > 0 
-                    ? (items.reduce((sum, item) => sum + (item.course.rating || 0), 0) / items.length).toFixed(1)
-                    : '0.0'}
-                </p>
+                <p className="text-lg sm:text-xl font-bold text-gray-900">—</p>
                 <p className="text-[10px] sm:text-xs text-gray-500">Avg. Rating</p>
               </div>
             </div>
@@ -166,9 +163,7 @@ function Bookmarks() {
                 <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               </div>
               <div>
-                <p className="text-lg sm:text-xl font-bold text-gray-900">
-                  {items.reduce((sum, item) => sum + (item.course.lessons || 0), 0)}
-                </p>
+                <p className="text-lg sm:text-xl font-bold text-gray-900">—</p>
                 <p className="text-[10px] sm:text-xs text-gray-500">Lessons</p>
               </div>
             </div>
@@ -187,8 +182,8 @@ function Bookmarks() {
             <p className="text-xs sm:text-sm text-gray-500 mt-1">
               Browse courses and click the heart icon to save them here
             </p>
-            <Link 
-              to="/student/explore" 
+            <Link
+              to="/student/explore"
               className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 sm:px-6 py-2 sm:py-2.5 text-xs sm:text-sm font-medium text-white hover:bg-blue-700 transition-colors"
             >
               Explore courses
@@ -201,10 +196,10 @@ function Bookmarks() {
           {items.map((item) => {
             const course = item.course;
             const isRemoving = removing === course.slug;
-            
+
             return (
-              <div 
-                key={item.id} 
+              <div
+                key={item.id}
                 className="group bg-white rounded-xl sm:rounded-2xl border border-gray-200 overflow-hidden hover:shadow-lg transition-all hover:-translate-y-0.5 active:scale-[0.98] touch-manipulation relative"
               >
                 {/* Course Image */}
@@ -216,7 +211,7 @@ function Bookmarks() {
                     title={course.title}
                     className="h-full"
                   />
-                  
+
                   {/* Remove Button */}
                   <button
                     onClick={() => handleRemove(course.slug)}
@@ -230,7 +225,7 @@ function Bookmarks() {
                       <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-red-500" />
                     )}
                   </button>
-                  
+
                   {/* Heart Badge */}
                   <div className="absolute top-2 left-2 bg-white/90 backdrop-blur-sm rounded-full p-1">
                     <Heart className="h-3.5 w-3.5 text-red-500 fill-red-500" />
@@ -243,37 +238,39 @@ function Bookmarks() {
                     <h4 className="font-semibold text-gray-900 truncate text-sm sm:text-base flex-1">
                       {course.title}
                     </h4>
-                    <span className={`text-[10px] sm:text-xs font-medium px-1.5 sm:px-2 py-0.5 rounded-full ${getLevelColor(course.level || 'Beginner')}`}>
-                      {course.level || 'Beginner'}
+                    <span
+                      className={`text-[10px] sm:text-xs font-medium px-1.5 sm:px-2 py-0.5 rounded-full ${getLevelColor(course.level || "Beginner")}`}
+                    >
+                      {course.level || "Beginner"}
                     </span>
                   </div>
-                  
+
                   <p className="text-[10px] sm:text-xs text-gray-500 mt-0.5 truncate">
-                    {course.instructor || 'Instructor'} · {course.category || 'Course'}
+                    {course.instructor || "Instructor"} · {course.category || "Course"}
                   </p>
 
                   <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-2 sm:mt-3 text-[10px] sm:text-xs text-gray-500">
                     <span className="flex items-center gap-0.5 sm:gap-1">
                       <Users className="h-3 w-3" />
-                      {course.students || 0}
+                      {course.students > 0 ? course.students.toLocaleString() : "—"}
                     </span>
                     <span className="flex items-center gap-0.5 sm:gap-1">
                       <Star className="h-3 w-3 text-amber-400 fill-current" />
-                      {course.rating?.toFixed(1) || '0.0'}
+                      {course.rating > 0 ? course.rating.toFixed(1) : "—"}
                     </span>
                     <span className="flex items-center gap-0.5 sm:gap-1">
                       <Clock className="h-3 w-3" />
-                      {course.duration || 'TBD'}
+                      {course.duration || "—"}
                     </span>
                     <span className="flex items-center gap-0.5 sm:gap-1">
                       <BookOpen className="h-3 w-3" />
-                      {course.lessons || 0}
+                      {course.lessons > 0 ? course.lessons : "—"}
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between mt-3 pt-2 sm:pt-3 border-t border-gray-100">
                     <span className="text-xs sm:text-sm font-semibold text-gray-900">
-                      {course.price || 'Free'}
+                      {course.price || "Free"}
                     </span>
                     <Link
                       to="/student/course/$slug"

@@ -64,19 +64,10 @@ export function AdminAuthPage() {
 
       <section className="auth-form-section">
         <div className="auth-content">
-          <h1>Join For Success</h1>
+          <h1>Admin Sign In</h1>
           <p className="auth-subtitle">
             Sign in to securely access the TechBridge admin portal.
           </p>
-
-          <div className="auth-toggle" role="tablist" aria-label="Account action">
-            <button type="button" className="active" role="tab" aria-selected="true">
-              Log In
-            </button>
-            <button type="button" role="tab" aria-selected="false" disabled>
-              Sign Up
-            </button>
-          </div>
 
           <form className="auth-form" onSubmit={handleSubmit}>
             <div className="auth-input-group">
@@ -134,23 +125,6 @@ export function AdminAuthPage() {
               </label>
             </div>
 
-            <div className="auth-divider">
-              <span>Or Sign Up with</span>
-            </div>
-
-            <div className="auth-social-buttons">
-              <button className="auth-social-button" type="button" aria-label="Continue with Google">
-                <img src="/google-color-svgrepo-com.svg" alt="" aria-hidden="true" />
-              </button>
-              <button className="auth-social-button" type="button" aria-label="Continue with Apple">
-                <img src="/apple-svgrepo-com.svg" alt="" aria-hidden="true" />
-              </button>
-            </div>
-
-            <p className="auth-terms">
-              By signing up, you agree to the <a href="#">Terms of Service</a> and{" "}
-              <a href="#">Privacy Policy</a>
-            </p>
           </form>
         </div>
       </section>
