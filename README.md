@@ -33,7 +33,7 @@ VITE_SUPABASE_URL=https://your-project-ref.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-or-publishable-key
 ```
 
-Do not use a Supabase service-role key in the browser. The API base defaults to the local `/api` proxy; set `VITE_API_BASE_URL` only when connecting to a different API origin.
+Do not use a Supabase service-role key in the browser. On localhost the API base defaults to `/api` and uses the Vite proxy. On deployed Vercel hosts it defaults to `https://tecbridge-backend.vercel.app/api`; set `VITE_API_BASE_URL` to override the API origin.
 
 Build all apps:
 

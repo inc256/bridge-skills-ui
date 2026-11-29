@@ -1,21 +1,30 @@
-import { updateSupabaseUserMetadata, updateSupabaseUserProfile, uploadProfileImageToStorage } from "../../../supabase-storage";
+import {
+  updateSupabaseUserMetadata,
+  updateSupabaseUserProfile,
+  uploadProfileImageToStorage,
+} from "../../../supabase-storage";
+import { getApiBaseUrl } from "../../../api-base";
 
-const API_BASE = ((import.meta.env?.VITE_API_BASE_URL as string | undefined) ?? "/api").replace(/\/$/, "");
+const API_BASE = getApiBaseUrl();
 
-const SUPABASE_MEDIA_URL = "https://xcxuhqghaddopvzhapgw.supabase.co/storage/v1/object/public/media";
+const SUPABASE_MEDIA_URL =
+  "https://xcxuhqghaddopvzhapgw.supabase.co/storage/v1/object/public/media";
 const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, "");
 const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined;
 
 export function resolveCourseMedia(value: unknown, folder: "audio" | "pdf" | "ppt") {
-  const media = typeof value === "string"
-    ? value.trim()
-    : typeof value === "object" && value !== null
-      ? String((value as { url?: unknown; path?: unknown; file?: unknown; name?: unknown }).url
-        ?? (value as { path?: unknown }).path
-        ?? (value as { file?: unknown }).file
-        ?? (value as { name?: unknown }).name
-        ?? "").trim()
-      : "";
+  const media =
+    typeof value === "string"
+      ? value.trim()
+      : typeof value === "object" && value !== null
+        ? String(
+            (value as { url?: unknown; path?: unknown; file?: unknown; name?: unknown }).url ??
+              (value as { path?: unknown }).path ??
+              (value as { file?: unknown }).file ??
+              (value as { name?: unknown }).name ??
+              "",
+          ).trim()
+        : "";
   if (!media) return "";
   if (/^https?:\/\/[^/]+\/storage\/v1\/s3\/media\//i.test(media)) {
     return media.replace(/\/storage\/v1\/s3\/media\//i, "/storage/v1/object/public/media/");
@@ -27,8 +36,7 @@ export function resolveCourseMedia(value: unknown, folder: "audio" | "pdf" | "pp
   let decodedFilename = filename;
   try {
     decodedFilename = decodeURIComponent(filename);
-  } catch {
-  }
+  } catch {}
   return `${SUPABASE_MEDIA_URL}/courses/${folder}/${encodeURIComponent(decodedFilename)}`;
 }
 
@@ -88,8 +96,13 @@ async function supabaseAuthRequest<T>(path: string, body: Record<string, unknown
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    const message = payload?.msg ?? payload?.message ?? payload?.error_description ?? payload?.error;
-    const error = new Error(typeof message === "string" ? message : `Authentication failed with status ${response.status}`) as Error & { status?: number };
+    const message =
+      payload?.msg ?? payload?.message ?? payload?.error_description ?? payload?.error;
+    const error = new Error(
+      typeof message === "string"
+        ? message
+        : `Authentication failed with status ${response.status}`,
+    ) as Error & { status?: number };
     error.status = response.status;
     throw error;
   }
@@ -235,8 +248,9 @@ function getStorageKey() {
 function readSession(): AuthSession | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(getStorageKey())
-      ?? window.sessionStorage.getItem(getStorageKey());
+    const raw =
+      window.localStorage.getItem(getStorageKey()) ??
+      window.sessionStorage.getItem(getStorageKey());
     return raw ? (JSON.parse(raw) as AuthSession) : null;
   } catch {
     return null;
@@ -246,7 +260,7 @@ function readSession(): AuthSession | null {
 function writeSession(session: AuthSession | null, keepSignedIn?: boolean) {
   if (typeof window === "undefined") return;
   if (session) {
-    const persist = keepSignedIn ?? (window.localStorage.getItem(getStorageKey()) !== null);
+    const persist = keepSignedIn ?? window.localStorage.getItem(getStorageKey()) !== null;
     const storage = persist ? window.localStorage : window.sessionStorage;
     const otherStorage = persist ? window.sessionStorage : window.localStorage;
     storage.setItem(getStorageKey(), JSON.stringify(session));
@@ -262,13 +276,17 @@ let refreshInFlight: Promise<boolean> | null = null;
 function isPublicApiRequest(method: string, path: string) {
   if (method !== "GET") return false;
   const normalizedPath = path.split("?", 1)[0].replace(/\/+$/, "/");
-  return normalizedPath === "/health/"
-    || normalizedPath === "/categories/"
-    || normalizedPath === "/courses/"
-    || /^\/courses\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/$/i.test(normalizedPath)
-    || /^\/courses\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/instructor\/$/i.test(normalizedPath)
-    || /^\/courses\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/modules\/$/i.test(normalizedPath)
-    || /^\/modules\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/lessons\/$/i.test(normalizedPath);
+  return (
+    normalizedPath === "/health/" ||
+    normalizedPath === "/categories/" ||
+    normalizedPath === "/courses/" ||
+    /^\/courses\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/$/i.test(normalizedPath) ||
+    /^\/courses\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/instructor\/$/i.test(
+      normalizedPath,
+    ) ||
+    /^\/courses\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/modules\/$/i.test(normalizedPath) ||
+    /^\/modules\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/lessons\/$/i.test(normalizedPath)
+  );
 }
 
 export function getStoredSession() {
@@ -277,7 +295,10 @@ export function getStoredSession() {
 
 export function clearStoredSession() {
   writeSession(null);
-  if (typeof window !== "undefined" && !window.location.pathname.replace(/\/$/, "").endsWith("/student")) {
+  if (
+    typeof window !== "undefined" &&
+    !window.location.pathname.replace(/\/$/, "").endsWith("/student")
+  ) {
     window.location.assign("/student");
   }
 }
@@ -288,7 +309,9 @@ export function isAccessTokenExpired(token: string | undefined) {
     const payload = token.split(".")[1];
     if (!payload) return true;
     const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const decoded = JSON.parse(atob(normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=")));
+    const decoded = JSON.parse(
+      atob(normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=")),
+    );
     return typeof decoded?.exp === "number" && decoded.exp * 1000 <= Date.now() + 30_000;
   } catch {
     return true;
@@ -296,16 +319,16 @@ export function isAccessTokenExpired(token: string | undefined) {
 }
 
 async function refreshToken(): Promise<boolean> {
-    if (refreshInFlight) return refreshInFlight;
-    refreshInFlight = refreshTokenInternal();
-    try {
-      return await refreshInFlight;
-    } finally {
-      refreshInFlight = null;
-    }
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = refreshTokenInternal();
+  try {
+    return await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
   }
+}
 
-  async function refreshTokenInternal(): Promise<boolean> {
+async function refreshTokenInternal(): Promise<boolean> {
   const session = readSession();
   if (!session?.refresh) return false;
 
@@ -322,7 +345,7 @@ async function refreshToken(): Promise<boolean> {
 
     if (!refreshResponse.ok) return false;
 
-    const data = await refreshResponse.json() as SupabaseSession;
+    const data = (await refreshResponse.json()) as SupabaseSession;
     if (data?.access_token) {
       writeSession(normalizeSession(data));
       return true;
@@ -334,13 +357,22 @@ async function refreshToken(): Promise<boolean> {
   }
 }
 
-export async function apiRequest<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  retried = false,
+): Promise<T> {
   const headers = new Headers(init.headers);
   const method = (init.method ?? "GET").toUpperCase();
   const publicRequest = isPublicApiRequest(method, path);
   let session = readSession();
 
-  if (!publicRequest && session?.access && isAccessTokenExpired(session.access) && session.refresh) {
+  if (
+    !publicRequest &&
+    session?.access &&
+    isAccessTokenExpired(session.access) &&
+    session.refresh
+  ) {
     const refreshed = await refreshToken();
     if (!refreshed) clearStoredSession();
     session = readSession();
@@ -364,7 +396,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
   } else if (session?.access && !isAccessTokenExpired(session.access)) {
     headers.set("Authorization", `Bearer ${session.access}`);
   }
-  
+
   if (!headers.has("Content-Type") && init.body && typeof init.body === "string") {
     headers.set("Content-Type", "application/json");
   }
@@ -384,7 +416,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
           return apiRequest<T>(path, init, true);
         }
         clearStoredSession();
-        const authError = new Error("Your student session has expired. Please sign in again.") as Error & { status?: number };
+        const authError = new Error(
+          "Your student session has expired. Please sign in again.",
+        ) as Error & { status?: number };
         authError.status = 401;
         throw authError;
       }
@@ -396,9 +430,10 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
       } else {
         try {
           const payload = await response.clone().json();
-          detail = typeof payload === "string"
-            ? payload
-            : payload?.detail ?? payload?.message ?? payload?.error ?? JSON.stringify(payload);
+          detail =
+            typeof payload === "string"
+              ? payload
+              : (payload?.detail ?? payload?.message ?? payload?.error ?? JSON.stringify(payload));
         } catch {
           try {
             detail = await response.clone().text();
@@ -407,7 +442,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
           }
         }
       }
-      const requestError = new Error(detail || `Request failed with ${response.status}`) as Error & { status?: number };
+      const requestError = new Error(
+        detail || `Request failed with ${response.status}`,
+      ) as Error & { status?: number };
       requestError.status = response.status;
       throw requestError;
     }
@@ -452,7 +489,11 @@ async function getProfileSession() {
   }
   if (!session?.access || isAccessTokenExpired(session.access)) {
     if (session?.access || session?.refresh) clearStoredSession();
-    throw new Error(session ? "Your student session has expired. Please sign in again." : "Please sign in to upload a profile photo.");
+    throw new Error(
+      session
+        ? "Your student session has expired. Please sign in again."
+        : "Please sign in to upload a profile photo.",
+    );
   }
   return session;
 }
@@ -487,7 +528,10 @@ export async function updateProfileAvatar(avatarUrl: string): Promise<string> {
   return avatar;
 }
 
-export async function updateProfileField(field: string, value: string): Promise<{ emailPending: boolean }> {
+export async function updateProfileField(
+  field: string,
+  value: string,
+): Promise<{ emailPending: boolean }> {
   const session = await getProfileSession();
   const { url, anonKey } = getSupabaseConfig();
   const result = await updateSupabaseUserProfile({
@@ -536,12 +580,15 @@ export async function logout() {
   writeSession(null);
 }
 
-export async function register(payload: {
-  email: string;
-  password: string;
-  first_name: string;
-  second_name: string;
-}, keepSignedIn = true) {
+export async function register(
+  payload: {
+    email: string;
+    password: string;
+    first_name: string;
+    second_name: string;
+  },
+  keepSignedIn = true,
+) {
   const email = payload.email.trim();
   const firstName = payload.first_name.trim();
   const secondName = payload.second_name.trim();
@@ -549,7 +596,9 @@ export async function register(payload: {
     throw new Error("Email, password, first name, and second name are required.");
   }
 
-  const data = await supabaseAuthRequest<SupabaseSession | { user?: SupabaseSession["user"]; access_token?: string }>("/signup", {
+  const data = await supabaseAuthRequest<
+    SupabaseSession | { user?: SupabaseSession["user"]; access_token?: string }
+  >("/signup", {
     email,
     password: payload.password,
     data: {
@@ -596,7 +645,8 @@ function deriveThumbVariant(title: string, category: string) {
   if (text.includes("cloud") || text.includes("network")) return "network";
   if (text.includes("design") || text.includes("product")) return "design";
   if (text.includes("ai") || text.includes("machine") || text.includes("learning")) return "ai";
-  if (text.includes("code") || text.includes("software") || text.includes("typescript")) return "code";
+  if (text.includes("code") || text.includes("software") || text.includes("typescript"))
+    return "code";
   return "code";
 }
 
@@ -624,74 +674,144 @@ function normalizeCourseList(value: unknown): string[] | undefined {
 }
 
 function normalizeCourse(item: any): Course {
-  const category = item?.category?.name
-    ?? item?.category_name
-    ?? (typeof item?.category === "string" ? item.category : undefined)
-    ?? "General";
-  const instructorRecord = typeof item?.instructor === "object" && item.instructor !== null ? item.instructor : {};
+  const category =
+    item?.category?.name ??
+    item?.category_name ??
+    (typeof item?.category === "string" ? item.category : undefined) ??
+    "General";
+  const instructorRecord =
+    typeof item?.instructor === "object" && item.instructor !== null ? item.instructor : {};
   const instructorNameParts = [
     item?.instructor_first_name ?? instructorRecord?.first_name,
     item?.instructor_second_name ?? instructorRecord?.second_name ?? instructorRecord?.last_name,
-  ].filter((part): part is string => typeof part === "string" && Boolean(part.trim())).map((part) => part.trim());
-  const instructor = instructorRecord?.full_name
-    ?? instructorRecord?.name
-    ?? item?.instructor_full_name
-    ?? item?.instructor_name
-    ?? (instructorNameParts.length ? instructorNameParts.join(" ") : undefined)
-    ?? instructorRecord?.username
-    ?? (typeof item?.instructor === "string" ? item.instructor : "Instructor");
-  const instructorTitle = instructorRecord?.headline ?? instructorRecord?.role ?? item?.instructor_title;
-  const rawModules = Array.isArray(item?.modules) ? item.modules : Array.isArray(item?.sections) ? item.sections : [];
-  const lessons = Number(item?.total_lessons ?? item?.lesson_count ?? item?.lessons_count ?? item?.number_of_lessons ?? (Array.isArray(item?.lessons) ? item.lessons.length : 0)) || 0;
-  const moduleCount = Number(item?.total_modules ?? item?.module_count ?? item?.sections_count ?? item?.modules_count ?? rawModules.length) || 0;
-  const students = Number(item?.total_students ?? item?.students_count ?? item?.student_count ?? item?.students ?? item?.students_enrolled ?? item?.enrolled_students ?? item?.enrollment_count ?? 0) || 0;
+  ]
+    .filter((part): part is string => typeof part === "string" && Boolean(part.trim()))
+    .map((part) => part.trim());
+  const instructor =
+    instructorRecord?.full_name ??
+    instructorRecord?.name ??
+    item?.instructor_full_name ??
+    item?.instructor_name ??
+    (instructorNameParts.length ? instructorNameParts.join(" ") : undefined) ??
+    instructorRecord?.username ??
+    (typeof item?.instructor === "string" ? item.instructor : "Instructor");
+  const instructorTitle =
+    instructorRecord?.headline ?? instructorRecord?.role ?? item?.instructor_title;
+  const rawModules = Array.isArray(item?.modules)
+    ? item.modules
+    : Array.isArray(item?.sections)
+      ? item.sections
+      : [];
+  const lessons =
+    Number(
+      item?.total_lessons ??
+        item?.lesson_count ??
+        item?.lessons_count ??
+        item?.number_of_lessons ??
+        (Array.isArray(item?.lessons) ? item.lessons.length : 0),
+    ) || 0;
+  const moduleCount =
+    Number(
+      item?.total_modules ??
+        item?.module_count ??
+        item?.sections_count ??
+        item?.modules_count ??
+        rawModules.length,
+    ) || 0;
+  const students =
+    Number(
+      item?.total_students ??
+        item?.students_count ??
+        item?.student_count ??
+        item?.students ??
+        item?.students_enrolled ??
+        item?.enrolled_students ??
+        item?.enrollment_count ??
+        0,
+    ) || 0;
   const rating = Number(item?.avg_rating ?? item?.rating ?? 0) || 0;
   const reviews = Number(item?.total_reviews ?? item?.reviews ?? 0) || 0;
   const currency = String(item?.currency ?? item?.price_currency ?? "").toUpperCase();
   const rawPriceValue = item?.price ?? item?.amount;
   const rawPriceText = String(rawPriceValue ?? "").trim();
-  const rawPrice = rawPriceValue == null || rawPriceText === "" ? Number.NaN : Number(rawPriceValue);
-  const explicitlyFree = String(item?.pricing ?? "").toLowerCase() === "free"
-    || item?.is_free === true
-    || rawPriceText.toLowerCase() === "free";
-  const price = explicitlyFree || (Number.isFinite(rawPrice) && rawPrice === 0)
-    ? "Free"
-    : Number.isFinite(rawPrice) && rawPrice > 0
-      ? `${currency ? `${currency} ` : ""}${rawPrice.toLocaleString()}`
-      : "";
+  const rawPrice =
+    rawPriceValue == null || rawPriceText === "" ? Number.NaN : Number(rawPriceValue);
+  const explicitlyFree =
+    String(item?.pricing ?? "").toLowerCase() === "free" ||
+    item?.is_free === true ||
+    rawPriceText.toLowerCase() === "free";
+  const price =
+    explicitlyFree || (Number.isFinite(rawPrice) && rawPrice === 0)
+      ? "Free"
+      : Number.isFinite(rawPrice) && rawPrice > 0
+        ? `${currency ? `${currency} ` : ""}${rawPrice.toLocaleString()}`
+        : "";
 
-  const introVideoUrl = item?.intro_video_url ?? item?.video_url ?? item?.youtube_url ?? item?.course_video_url ?? item?.preview_video_url;
-  const progressValue = item?.progress ?? item?.progress_percentage ?? item?.completion_percentage ?? item?.completion;
+  const introVideoUrl =
+    item?.intro_video_url ??
+    item?.video_url ??
+    item?.youtube_url ??
+    item?.course_video_url ??
+    item?.preview_video_url;
+  const progressValue =
+    item?.progress ?? item?.progress_percentage ?? item?.completion_percentage ?? item?.completion;
 
   return {
     id: item?.id ?? item?.slug ?? `${item?.title ?? "course"}-${Math.random()}`,
-    slug: item?.slug ?? item?.title?.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") ?? "course",
+    slug:
+      item?.slug ??
+      item?.title
+        ?.toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "") ??
+      "course",
     title: item?.title ?? "",
     instructor: String(instructor),
     instructorTitle: instructorTitle ?? "Course instructor",
     category: String(category),
     level: item?.level ? normalizeLevel(item?.level) : undefined,
-    duration: formatCourseDuration(item?.duration ?? item?.duration_seconds ?? item?.course_duration ?? item?.total_duration ?? item?.timeframe),
+    duration: formatCourseDuration(
+      item?.duration ??
+        item?.duration_seconds ??
+        item?.course_duration ??
+        item?.total_duration ??
+        item?.timeframe,
+    ),
     students,
     rating,
     reviews,
     certificate: Boolean(item?.has_certificate ?? false),
     price,
     image: deriveThumbVariant(item?.title ?? "", category ?? ""),
-    thumbnail: item?.thumbnail_url ?? item?.thumbnail_url_resolved ?? item?.thumbnail ?? item?.cover_image ?? item?.image ?? null,
+    thumbnail:
+      item?.thumbnail_url ??
+      item?.thumbnail_url_resolved ??
+      item?.thumbnail ??
+      item?.cover_image ??
+      item?.image ??
+      null,
     color: deriveColor(category ?? ""),
     description: String(item?.description ?? "").trim() || String(item?.subtitle ?? "").trim(),
     modules: Math.max(0, moduleCount),
     lessons,
     language: item?.language ?? item?.course_language ?? undefined,
     subtitles: Number(item?.subtitle_count ?? item?.subtitles ?? 0) || undefined,
-    instructorBio: instructorRecord?.bio ?? item?.instructor_bio ?? item?.instructor_description ?? undefined,
-    instructorAvatar: instructorRecord?.avatar ?? instructorRecord?.avatar_url ?? instructorRecord?.profile_picture ?? item?.instructor_avatar ?? null,
+    instructorBio:
+      instructorRecord?.bio ?? item?.instructor_bio ?? item?.instructor_description ?? undefined,
+    instructorAvatar:
+      instructorRecord?.avatar ??
+      instructorRecord?.avatar_url ??
+      instructorRecord?.profile_picture ??
+      item?.instructor_avatar ??
+      null,
     learningOutcomes: normalizeCourseList(item?.learning_outcomes ?? item?.outcomes),
     requirements: normalizeCourseList(item?.requirements),
     introVideoUrl: introVideoUrl ? String(introVideoUrl) : undefined,
     createdAt: item?.created_at ? String(item.created_at) : undefined,
-    progress: progressValue === undefined || progressValue === null ? undefined : normalizeProgress(progressValue),
+    progress:
+      progressValue === undefined || progressValue === null
+        ? undefined
+        : normalizeProgress(progressValue),
     raw: item,
   };
 }
@@ -704,16 +824,19 @@ function normalizeProgress(value: unknown): number {
   if (!value || typeof value !== "object") return 0;
 
   const progress = value as Record<string, unknown>;
-  const percentage = progress.percentage
-    ?? progress.progress_percentage
-    ?? progress.completion_percentage
-    ?? progress.completed_percentage
-    ?? progress.percent
-    ?? progress.progress
-    ?? progress.completion;
+  const percentage =
+    progress.percentage ??
+    progress.progress_percentage ??
+    progress.completion_percentage ??
+    progress.completed_percentage ??
+    progress.percent ??
+    progress.progress ??
+    progress.completion;
   if (percentage !== undefined && percentage !== null) return normalizeProgress(percentage);
 
-  const completed = Number(progress.completed_lessons ?? progress.lessons_completed ?? progress.completed);
+  const completed = Number(
+    progress.completed_lessons ?? progress.lessons_completed ?? progress.completed,
+  );
   const total = Number(progress.total_lessons ?? progress.lessons_total ?? progress.total);
   if (Number.isFinite(completed) && Number.isFinite(total) && total > 0) {
     return Math.min(100, Math.max(0, (completed / total) * 100));
@@ -726,12 +849,14 @@ function normalizeQuizChoice(choice: any): QuizChoice {
     return { id: String(Math.random()), label: "Unknown", raw: choice };
   }
 
-  const label = typeof choice === "string"
-    ? choice
-    : choice?.label ?? choice?.text ?? choice?.name ?? String(choice);
-  const id = typeof choice === "string"
-    ? choice
-    : choice?.id?.toString() ?? choice?.value?.toString() ?? label;
+  const label =
+    typeof choice === "string"
+      ? choice
+      : (choice?.label ?? choice?.text ?? choice?.name ?? String(choice));
+  const id =
+    typeof choice === "string"
+      ? choice
+      : (choice?.id?.toString() ?? choice?.value?.toString() ?? label);
 
   return {
     id,
@@ -745,10 +870,10 @@ function normalizeQuizQuestion(item: any): QuizQuestion {
   const choices = Array.isArray(item?.answers)
     ? item.answers.map(normalizeQuizChoice)
     : Array.isArray(item?.choices)
-    ? item.choices.map(normalizeQuizChoice)
-    : Array.isArray(item?.options)
-      ? item.options.map(normalizeQuizChoice)
-      : [];
+      ? item.choices.map(normalizeQuizChoice)
+      : Array.isArray(item?.options)
+        ? item.options.map(normalizeQuizChoice)
+        : [];
 
   return {
     id: item?.id?.toString() ?? item?.question?.toString() ?? `question-${Math.random()}`,
@@ -797,22 +922,24 @@ function normalizeAssignment(item: any): Assignment {
 export async function getCourses(query?: string | URLSearchParams): Promise<Course[]> {
   const queryString = query ? `?${String(query).replace(/^\?/, "")}` : "";
   const payload = await apiRequest<ApiEnvelope<any> | any>(`/courses/${queryString}`);
-  const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
   return (list as any[]).map(normalizeCourse);
 }
 
 export async function getCategories(): Promise<CourseCategory[]> {
   const payload = await apiRequest<ApiEnvelope<unknown> | unknown[]>("/categories/");
-  const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
   return list.flatMap((value) => {
     if (typeof value !== "object" || value === null) return [];
     const category = value as Record<string, unknown>;
     if (typeof category.name !== "string" || !category.name.trim()) return [];
-    return [{
-      id: String(category.id ?? category.slug ?? category.name),
-      name: category.name.trim(),
-      slug: typeof category.slug === "string" ? category.slug : undefined,
-    }];
+    return [
+      {
+        id: String(category.id ?? category.slug ?? category.name),
+        name: category.name.trim(),
+        slug: typeof category.slug === "string" ? category.slug : undefined,
+      },
+    ];
   });
 }
 
@@ -842,29 +969,41 @@ export async function getMyEnrollments(availableCourses?: Course[]) {
     apiRequest<ApiEnvelope<any> | any>("/enrollments/"),
     availableCourses ? Promise.resolve(availableCourses) : getCourses(),
   ]);
-  const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
   return (list as any[]).map((item) => {
-    const rawCourse = item?.course ?? item?.course_detail ?? item?.course_data ?? item?.enrolled_course;
+    const rawCourse =
+      item?.course ?? item?.course_detail ?? item?.course_data ?? item?.enrolled_course;
     const courseData = rawCourse && typeof rawCourse === "object" ? rawCourse : null;
-    const courseId = item?.course_id ?? (typeof rawCourse === "string" ? rawCourse : courseData?.id);
+    const courseId =
+      item?.course_id ?? (typeof rawCourse === "string" ? rawCourse : courseData?.id);
     const listedCourse = courses.find((candidate) => candidate.id === courseId);
     const course = courseData
       ? normalizeCourse({
           ...(listedCourse?.raw ?? {}),
           ...courseData,
-          thumbnail_url: courseData.thumbnail_url
-            ?? courseData.thumbnail_url_resolved
-            ?? courseData.thumbnail
-            ?? listedCourse?.thumbnail,
+          thumbnail_url:
+            courseData.thumbnail_url ??
+            courseData.thumbnail_url_resolved ??
+            courseData.thumbnail ??
+            listedCourse?.thumbnail,
         })
-      : listedCourse ?? null;
-    const progressValue = item?.progress ?? item?.progress_percentage ?? item?.completion_percentage ?? item?.completion
-      ?? courseData?.progress ?? courseData?.progress_percentage ?? courseData?.completion_percentage;
+      : (listedCourse ?? null);
+    const progressValue =
+      item?.progress ??
+      item?.progress_percentage ??
+      item?.completion_percentage ??
+      item?.completion ??
+      courseData?.progress ??
+      courseData?.progress_percentage ??
+      courseData?.completion_percentage;
     return {
       id: item?.id,
       course,
       status: item?.status ?? "Active",
-      progress: progressValue === undefined || progressValue === null ? undefined : normalizeProgress(progressValue),
+      progress:
+        progressValue === undefined || progressValue === null
+          ? undefined
+          : normalizeProgress(progressValue),
       enrolledAt: item?.enrolled_at ?? item?.created_at,
     };
   });
@@ -882,13 +1021,16 @@ export async function checkCourseEnrollment(courseSlug: string) {
 
 export async function getMyCertificates(): Promise<Certificate[]> {
   const payload = await apiRequest<ApiEnvelope<any> | any>("/certificates/");
-  const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
   return (list as any[]).map((item, index) => ({
     id: String(item?.id ?? `${index}`),
-    title: item?.course_title
-      ?? item?.course?.title
-      ?? (item?.course_id ? `Course ${String(item.course_id).slice(0, 8)}` : "Course certificate"),
-    issued: item?.issued_at ? new Date(item.issued_at).toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "Recent",
+    title:
+      item?.course_title ??
+      item?.course?.title ??
+      (item?.course_id ? `Course ${String(item.course_id).slice(0, 8)}` : "Course certificate"),
+    issued: item?.issued_at
+      ? new Date(item.issued_at).toLocaleDateString("en-US", { month: "short", year: "numeric" })
+      : "Recent",
     credentialId: String(item?.id ?? `${index}`),
     instructor: "TechBridge Skills Hub",
     courseSlug: item?.course_slug ?? item?.course?.slug ?? undefined,
@@ -904,7 +1046,7 @@ export async function getMyCertificates(): Promise<Certificate[]> {
 export async function getWishlistCourses(): Promise<Course[]> {
   try {
     const payload = await apiRequest<ApiEnvelope<any> | any>("/courses/wishlist/");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
     return (list as any[]).map((item) => normalizeCourse(item?.course ?? item));
   } catch {
     return [];
@@ -916,7 +1058,7 @@ export async function getWishlistCourses(): Promise<Course[]> {
 export async function getLearningPaths() {
   try {
     const payload = await apiRequest<ApiEnvelope<any> | any>("/features/learning-paths/");
-    return (Array.isArray(payload) ? payload : payload?.results ?? []) as any[];
+    return (Array.isArray(payload) ? payload : (payload?.results ?? [])) as any[];
   } catch {
     return [];
   }
@@ -925,12 +1067,12 @@ export async function getLearningPaths() {
 export async function getJobs(type?: string) {
   const query = type ? `?type=${encodeURIComponent(type)}` : "";
   const payload = await apiRequest<ApiEnvelope<any> | any>(`/features/jobs/${query}`);
-  return (Array.isArray(payload) ? payload : payload?.results ?? []) as any[];
+  return (Array.isArray(payload) ? payload : (payload?.results ?? [])) as any[];
 }
 
 export async function getScholarships() {
   const payload = await apiRequest<ApiEnvelope<any> | any>("/features/scholarships/");
-  return (Array.isArray(payload) ? payload : payload?.results ?? []) as any[];
+  return (Array.isArray(payload) ? payload : (payload?.results ?? [])) as any[];
 }
 
 // ===================== BLOG FUNCTIONS =====================
@@ -938,8 +1080,10 @@ export async function getScholarships() {
 export async function getBlogPosts(query?: string | URLSearchParams): Promise<BlogPost[]> {
   try {
     const queryText = query ? String(query).replace(/^\?/, "") : "";
-    const payload = await apiRequest<ApiEnvelope<any> | any>(`/blog/${queryText ? `?${queryText}` : ""}`);
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+    const payload = await apiRequest<ApiEnvelope<any> | any>(
+      `/blog/${queryText ? `?${queryText}` : ""}`,
+    );
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
     return (list as any[]).map(normalizeBlogPost);
   } catch {
     return [];
@@ -956,7 +1100,7 @@ export async function getBlogPost(slug: string): Promise<BlogPost> {
 export async function getAssignments(): Promise<Assignment[]> {
   try {
     const payload = await apiRequest<ApiEnvelope<any> | any>("/assignments/");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
     return (list as any[]).map(normalizeAssignment);
   } catch {
     return [];
@@ -968,7 +1112,7 @@ export async function getAssignments(): Promise<Assignment[]> {
 export async function getNotifications() {
   try {
     const payload = await apiRequest<ApiEnvelope<any> | any>("/notifications/");
-    return (Array.isArray(payload) ? payload : payload?.results ?? []) as any[];
+    return (Array.isArray(payload) ? payload : (payload?.results ?? [])) as any[];
   } catch {
     return [];
   }
@@ -992,7 +1136,7 @@ export async function getLeaderboard() {
   const payload = await apiRequest<any>("/gamification/leaderboard/");
   const leaderboard = Array.isArray(payload)
     ? payload
-    : payload?.results ?? payload?.leaderboard ?? payload?.users ?? [];
+    : (payload?.results ?? payload?.leaderboard ?? payload?.users ?? []);
   return Array.isArray(leaderboard) ? leaderboard : [];
 }
 
@@ -1000,15 +1144,17 @@ export async function getLeaderboard() {
 
 export async function getQuizzesForCourse(courseSlug: string): Promise<Quiz[]> {
   const modules = await getCourseModules(courseSlug);
-  const lessonQuizzes = await Promise.all(modules.flatMap((module: any) =>
-    (module.lessons ?? []).map((lesson: any) => getQuizzesForLesson(lesson.id)),
-  ));
+  const lessonQuizzes = await Promise.all(
+    modules.flatMap((module: any) =>
+      (module.lessons ?? []).map((lesson: any) => getQuizzesForLesson(lesson.id)),
+    ),
+  );
   return lessonQuizzes.flat();
 }
 
 export async function getQuizzesForLesson(lessonId: string): Promise<Quiz[]> {
   const payload = await apiRequest<any>(`/lessons/${encodeURIComponent(lessonId)}/quizzes/`);
-  const list = Array.isArray(payload) ? payload : payload?.results ?? payload?.quizzes ?? [];
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? payload?.quizzes ?? []);
   return list.map((quiz: any) => normalizeQuiz(quiz));
 }
 
@@ -1020,7 +1166,7 @@ export async function getQuiz(quizId: string): Promise<Quiz | null> {
   const detail = detailPayload?.quiz ?? detailPayload;
   const questions = Array.isArray(questionsPayload)
     ? questionsPayload
-    : questionsPayload?.results ?? questionsPayload?.questions ?? [];
+    : (questionsPayload?.results ?? questionsPayload?.questions ?? []);
   return normalizeQuiz({ ...detail, questions });
 }
 
@@ -1033,17 +1179,20 @@ export async function submitQuizAnswers(quizId: string, answers: Record<string, 
 
 export async function getQuizAttempts(quizId: string) {
   const payload = await apiRequest<any>(`/quizzes/${encodeURIComponent(quizId)}/attempts/`);
-  return Array.isArray(payload) ? payload : payload?.results ?? payload?.attempts ?? [];
+  return Array.isArray(payload) ? payload : (payload?.results ?? payload?.attempts ?? []);
 }
 
 // ===================== PAYMENT FUNCTIONS =====================
 
 export async function getPaymentHistory() {
   const payload = await apiRequest<any>("/payments/history/");
-  return (Array.isArray(payload) ? payload : payload?.results ?? []) as any[];
+  return (Array.isArray(payload) ? payload : (payload?.results ?? [])) as any[];
 }
 
-export async function initiatePayment(provider: "makypay" | "mtn" | "stripe", payload: Record<string, unknown>) {
+export async function initiatePayment(
+  provider: "makypay" | "mtn" | "stripe",
+  payload: Record<string, unknown>,
+) {
   return apiRequest<any>(`/payments/${provider}/`, {
     method: "POST",
     body: JSON.stringify(payload),
@@ -1095,7 +1244,7 @@ export async function getCourseForum(courseId: string): Promise<CourseForum> {
 
 export async function getForumDiscussions(forumId: string): Promise<ForumDiscussion[]> {
   const payload = await apiRequest<any>(`/forums/${encodeURIComponent(forumId)}/discussions/`);
-  const list = Array.isArray(payload) ? payload : payload?.results ?? payload?.discussions ?? [];
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? payload?.discussions ?? []);
   return list.map((item: any) => ({
     id: String(item?.id ?? ""),
     title: String(item?.title ?? "Discussion"),
@@ -1123,7 +1272,11 @@ export async function getForumDiscussion(discussionId: string): Promise<ForumDis
   return {
     id,
     title: String(item?.title ?? "Discussion"),
-    forum_id: item?.forum_id ? String(item.forum_id) : item?.forum?.id ? String(item.forum.id) : undefined,
+    forum_id: item?.forum_id
+      ? String(item.forum_id)
+      : item?.forum?.id
+        ? String(item.forum.id)
+        : undefined,
     profile_image: item?.profile_image ?? null,
     created_at: item?.created_at,
     updated_at: item?.updated_at,
@@ -1134,11 +1287,15 @@ export async function getForumDiscussion(discussionId: string): Promise<ForumDis
 
 export async function getDiscussionPosts(discussionId: string): Promise<ForumPost[]> {
   const payload = await apiRequest<any>(`/discussions/${encodeURIComponent(discussionId)}/posts/`);
-  const list = Array.isArray(payload) ? payload : payload?.results ?? payload?.posts ?? [];
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? payload?.posts ?? []);
   return list.map((item: any) => ({
     id: String(item?.id ?? ""),
     discussion_id: item?.discussion_id ? String(item.discussion_id) : undefined,
-    user_id: item?.user_id ? String(item.user_id?.id ?? item.user_id) : item?.user?.id ? String(item.user.id) : undefined,
+    user_id: item?.user_id
+      ? String(item.user_id?.id ?? item.user_id)
+      : item?.user?.id
+        ? String(item.user.id)
+        : undefined,
     body: String(item?.body ?? item?.content ?? ""),
     parent_id: item?.parent_id ? String(item.parent_id) : null,
     created_at: item?.created_at,
@@ -1189,7 +1346,7 @@ export async function markLessonComplete(lessonId: string) {
 
 export async function getLessonProgress() {
   const payload = await apiRequest<any>("/lesson-progress/");
-  return Array.isArray(payload) ? payload : payload?.results ?? payload?.progress ?? [];
+  return Array.isArray(payload) ? payload : (payload?.results ?? payload?.progress ?? []);
 }
 
 // ===================== USER FUNCTIONS =====================
@@ -1206,19 +1363,21 @@ export async function getStudentAnalytics() {
 export async function getStudentXp() {
   const payload = await apiRequest<any>("/xp/");
   return {
-    events: Array.isArray(payload) ? payload : payload?.results ?? [],
+    events: Array.isArray(payload) ? payload : (payload?.results ?? []),
     totalPoints: Number(payload?.total_points ?? 0),
   };
 }
 
 export async function getModuleAssignments(moduleId: string) {
   const payload = await apiRequest<any>(`/modules/${encodeURIComponent(moduleId)}/assignments/`);
-  return Array.isArray(payload) ? payload : payload?.results ?? payload?.assignments ?? [];
+  return Array.isArray(payload) ? payload : (payload?.results ?? payload?.assignments ?? []);
 }
 
 export async function getAssignmentSubmissions(assignmentId: string) {
-  const payload = await apiRequest<any>(`/assignments/${encodeURIComponent(assignmentId)}/submissions/`);
-  return Array.isArray(payload) ? payload : payload?.results ?? payload?.submissions ?? [];
+  const payload = await apiRequest<any>(
+    `/assignments/${encodeURIComponent(assignmentId)}/submissions/`,
+  );
+  return Array.isArray(payload) ? payload : (payload?.results ?? payload?.submissions ?? []);
 }
 
 export async function submitAssignment(assignmentId: string, uploadUrl: string) {
@@ -1243,38 +1402,43 @@ function readApiItems(payload: any, key: string) {
 export async function getCourseModules(courseId: string) {
   const payload = await apiRequest<any>(`/courses/${encodeURIComponent(courseId)}/modules/`);
   const modules = readApiItems(payload, "modules");
-  return Promise.all(modules.map(async (module: any, index: number) => {
-    const moduleId = String(module?.id ?? "");
-    const lessonPayload = moduleId
-      ? await apiRequest<any>(`/modules/${encodeURIComponent(moduleId)}/lessons/`)
-      : { results: [] };
-    const lessons = readApiItems(lessonPayload, "lessons").map((lesson: any, lessonIndex: number) => {
-      const type = String(lesson?.type ?? "Video").toLowerCase();
-      const contentUrl = String(lesson?.content_url ?? "");
+  return Promise.all(
+    modules.map(async (module: any, index: number) => {
+      const moduleId = String(module?.id ?? "");
+      const lessonPayload = moduleId
+        ? await apiRequest<any>(`/modules/${encodeURIComponent(moduleId)}/lessons/`)
+        : { results: [] };
+      const lessons = readApiItems(lessonPayload, "lessons").map(
+        (lesson: any, lessonIndex: number) => {
+          const type = String(lesson?.type ?? "Video").toLowerCase();
+          const contentUrl = String(lesson?.content_url ?? "");
+          return {
+            ...lesson,
+            id: String(lesson?.id ?? ""),
+            title: lesson?.title ?? `Lesson ${lessonIndex + 1}`,
+            type: type === "pdf" || type === "ppt" ? "document" : type,
+            lesson_order: Number(lesson?.position ?? lessonIndex + 1),
+            video_url: type === "video" ? contentUrl : "",
+            audio_file: type === "audio" ? contentUrl : "",
+            pdf_file: type === "pdf" ? contentUrl : "",
+            ppt_file: type === "ppt" ? contentUrl : "",
+            content: typeof lesson?.notes?.text === "string" ? lesson.notes.text : "",
+            description:
+              typeof lesson?.notes?.description === "string" ? lesson.notes.description : "",
+            xp_value: Number(lesson?.xp_value ?? 0),
+            completed: Boolean(lesson?.completed_at ?? lesson?.completed),
+          };
+        },
+      );
       return {
-        ...lesson,
-        id: String(lesson?.id ?? ""),
-        title: lesson?.title ?? `Lesson ${lessonIndex + 1}`,
-        type: type === "pdf" || type === "ppt" ? "document" : type,
-        lesson_order: Number(lesson?.position ?? lessonIndex + 1),
-        video_url: type === "video" ? contentUrl : "",
-        audio_file: type === "audio" ? contentUrl : "",
-        pdf_file: type === "pdf" ? contentUrl : "",
-        ppt_file: type === "ppt" ? contentUrl : "",
-        content: typeof lesson?.notes?.text === "string" ? lesson.notes.text : "",
-        description: typeof lesson?.notes?.description === "string" ? lesson.notes.description : "",
-        xp_value: Number(lesson?.xp_value ?? 0),
-        completed: Boolean(lesson?.completed_at ?? lesson?.completed),
+        ...module,
+        id: moduleId,
+        title: module?.title ?? `Module ${index + 1}`,
+        module_order: Number(module?.position ?? index + 1),
+        lessons,
       };
-    });
-    return {
-      ...module,
-      id: moduleId,
-      title: module?.title ?? `Module ${index + 1}`,
-      module_order: Number(module?.position ?? index + 1),
-      lessons,
-    };
-  }));
+    }),
+  );
 }
 
 function lessonDurationSeconds(lesson: any): number {
@@ -1327,13 +1491,16 @@ export async function getEnrollmentProgress(enrollmentId: string) {
 export async function getCourseReviews(courseSlug: string) {
   try {
     const payload = await apiRequest<any>(`/courses/${courseSlug}/reviews/`);
-    return (Array.isArray(payload) ? payload : payload?.results ?? []) as any[];
+    return (Array.isArray(payload) ? payload : (payload?.results ?? [])) as any[];
   } catch {
     return [];
   }
 }
 
-export async function createCourseReview(courseSlug: string, data: { rating: number; comment: string }) {
+export async function createCourseReview(
+  courseSlug: string,
+  data: { rating: number; comment: string },
+) {
   try {
     return await apiRequest<any>(`/courses/${courseSlug}/reviews/`, {
       method: "POST",
@@ -1390,22 +1557,49 @@ export async function downloadCertificate(certificateId: string) {
   }
 }
 
-export function sortCourseModules<T extends { title?: unknown; name?: unknown; module_order?: unknown; order?: unknown; position?: unknown; sequence?: unknown; module_number?: unknown }>(modules: T[]) {
+export function sortCourseModules<
+  T extends {
+    title?: unknown;
+    name?: unknown;
+    module_order?: unknown;
+    order?: unknown;
+    position?: unknown;
+    sequence?: unknown;
+    module_number?: unknown;
+  },
+>(modules: T[]) {
   return modules
     .map((module, index) => ({ module, index }))
     .sort((left, right) => {
       const getPriority = (value: T) => {
         const title = String(value.title ?? value.name ?? "").toLowerCase();
         if (/\b(introduction|intro|welcome|get started)\b/.test(title)) return 0;
-        if (/\b(conclusion|summary|final|wrap[- ]?up)\b/.test(title)) return Number.MAX_SAFE_INTEGER;
+        if (/\b(conclusion|summary|final|wrap[- ]?up)\b/.test(title))
+          return Number.MAX_SAFE_INTEGER;
         return null;
       };
       const leftPriority = getPriority(left.module);
       const rightPriority = getPriority(right.module);
-      if (leftPriority !== null || rightPriority !== null) return (leftPriority ?? 1) - (rightPriority ?? 1);
-      const leftOrder = Number(left.module.module_order ?? left.module.order ?? left.module.position ?? left.module.sequence ?? left.module.module_number);
-      const rightOrder = Number(right.module.module_order ?? right.module.order ?? right.module.position ?? right.module.sequence ?? right.module.module_number);
-      return (Number.isFinite(leftOrder) ? leftOrder : left.index) - (Number.isFinite(rightOrder) ? rightOrder : right.index);
+      if (leftPriority !== null || rightPriority !== null)
+        return (leftPriority ?? 1) - (rightPriority ?? 1);
+      const leftOrder = Number(
+        left.module.module_order ??
+          left.module.order ??
+          left.module.position ??
+          left.module.sequence ??
+          left.module.module_number,
+      );
+      const rightOrder = Number(
+        right.module.module_order ??
+          right.module.order ??
+          right.module.position ??
+          right.module.sequence ??
+          right.module.module_number,
+      );
+      return (
+        (Number.isFinite(leftOrder) ? leftOrder : left.index) -
+        (Number.isFinite(rightOrder) ? rightOrder : right.index)
+      );
     })
     .map(({ module }) => module);
 }
@@ -1416,7 +1610,7 @@ export function getLocalWishlistCourses(): Course[] {
   if (typeof window === "undefined") return [];
   try {
     const saved = JSON.parse(window.localStorage.getItem(LOCAL_WISHLIST_KEY) ?? "[]");
-    return Array.isArray(saved) ? saved as Course[] : [];
+    return Array.isArray(saved) ? (saved as Course[]) : [];
   } catch {
     return [];
   }
@@ -1424,9 +1618,13 @@ export function getLocalWishlistCourses(): Course[] {
 
 export function getSavedLiveCourses(availableCourses: Course[]): Course[] {
   const savedKeys = new Set(
-    getLocalWishlistCourses().flatMap((course) => [course.id, course.slug]).filter(Boolean),
+    getLocalWishlistCourses()
+      .flatMap((course) => [course.id, course.slug])
+      .filter(Boolean),
   );
-  return availableCourses.filter((course) => savedKeys.has(course.id) || savedKeys.has(course.slug));
+  return availableCourses.filter(
+    (course) => savedKeys.has(course.id) || savedKeys.has(course.slug),
+  );
 }
 
 export function toggleLocalWishlist(course: Course) {

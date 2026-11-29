@@ -3,6 +3,7 @@ import {
   updateSupabaseUserProfile,
   uploadProfileImageToStorage,
 } from "../../../supabase-storage";
+import { getApiBaseUrl } from "../../../api-base";
 
 export type Course = {
   id: string;
@@ -61,10 +62,7 @@ export type TutorProfile = {
   youtube: string;
 };
 
-const API_BASE = ((import.meta.env?.VITE_API_BASE_URL as string | undefined) ?? "/api").replace(
-  /\/$/,
-  "",
-);
+const API_BASE = getApiBaseUrl();
 const SUPABASE_MEDIA_URL =
   "https://xcxuhqghaddopvzhapgw.supabase.co/storage/v1/object/public/media";
 const SUPABASE_THUMBNAIL_BUCKET = "Course_Thumbnails";

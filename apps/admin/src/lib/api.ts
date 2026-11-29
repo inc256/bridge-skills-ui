@@ -1,4 +1,5 @@
 import { updateSupabaseUserMetadata, uploadProfileImageToStorage } from "../../../supabase-storage";
+import { getApiBaseUrl } from "../../../api-base";
 
 // api.ts - Admin portal API client (enhanced, auth-safe version)
 
@@ -115,7 +116,7 @@ export type DailyActivity = {
   active_users?: number;
 };
 
-const API_BASE = ((import.meta.env?.VITE_API_BASE_URL as string | undefined) ?? "/api").replace(/\/+$/, "");
+const API_BASE = getApiBaseUrl();
 const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, "");
 const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined;
 
@@ -153,7 +154,9 @@ function formatCourseDuration(value: unknown, fallback: string) {
 
 function lessonDurationSeconds(value: unknown) {
   if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, value);
-  const text = String(value ?? "").trim().toLowerCase();
+  const text = String(value ?? "")
+    .trim()
+    .toLowerCase();
   const hours = Number(text.match(/(\d+(?:\.\d+)?)\s*h/)?.[1] ?? 0);
   const minutes = Number(text.match(/(\d+(?:\.\d+)?)\s*m/)?.[1] ?? 0);
   if (hours || minutes) return hours * 3600 + minutes * 60;
@@ -164,8 +167,13 @@ function lessonDurationSeconds(value: unknown) {
 async function getCourseDuration(slug: string, fallback: string) {
   try {
     const payload = await apiRequest<any>(`/lessons/admin/course/${slug}/`);
-    const lessons = Array.isArray(payload) ? payload : payload?.results ?? payload?.lessons ?? payload?.data ?? [];
-    const totalSeconds = lessons.reduce((sum: number, lesson: any) => sum + lessonDurationSeconds(lesson?.duration), 0);
+    const lessons = Array.isArray(payload)
+      ? payload
+      : (payload?.results ?? payload?.lessons ?? payload?.data ?? []);
+    const totalSeconds = lessons.reduce(
+      (sum: number, lesson: any) => sum + lessonDurationSeconds(lesson?.duration),
+      0,
+    );
     return lessons.length > 0 ? formatTotalDuration(totalSeconds, "0 min") : fallback;
   } catch {
     return fallback;
@@ -179,8 +187,9 @@ function getStorageKey() {
 function readSession() {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(getStorageKey())
-      ?? window.sessionStorage.getItem(getStorageKey());
+    const raw =
+      window.localStorage.getItem(getStorageKey()) ??
+      window.sessionStorage.getItem(getStorageKey());
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -190,10 +199,10 @@ function readSession() {
 function writeSession(session: any | null, keepSignedIn?: boolean) {
   if (typeof window === "undefined") return;
   if (session) {
-    const persist = keepSignedIn ?? (
-      window.localStorage.getItem(getStorageKey()) !== null
-      || window.sessionStorage.getItem(getStorageKey()) === null
-    );
+    const persist =
+      keepSignedIn ??
+      (window.localStorage.getItem(getStorageKey()) !== null ||
+        window.sessionStorage.getItem(getStorageKey()) === null);
     const storage = persist ? window.localStorage : window.sessionStorage;
     const otherStorage = persist ? window.sessionStorage : window.localStorage;
     storage.setItem(getStorageKey(), JSON.stringify(session));
@@ -241,8 +250,13 @@ async function supabaseAuthRequest<T>(path: string, body: Record<string, unknown
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    const message = payload?.msg ?? payload?.message ?? payload?.error_description ?? payload?.error;
-    const error = new Error(typeof message === "string" ? message : `Authentication failed with status ${response.status}`) as Error & { status?: number };
+    const message =
+      payload?.msg ?? payload?.message ?? payload?.error_description ?? payload?.error;
+    const error = new Error(
+      typeof message === "string"
+        ? message
+        : `Authentication failed with status ${response.status}`,
+    ) as Error & { status?: number };
     error.status = response.status;
     throw error;
   }
@@ -257,7 +271,10 @@ export function getStoredSession() {
 
 export function clearStoredSession() {
   writeSession(null);
-  if (typeof window !== "undefined" && !window.location.pathname.replace(/\/$/, "").endsWith("/admin")) {
+  if (
+    typeof window !== "undefined" &&
+    !window.location.pathname.replace(/\/$/, "").endsWith("/admin")
+  ) {
     window.location.assign("/admin");
   }
 }
@@ -268,7 +285,9 @@ export function isAccessTokenExpired(token: string | undefined) {
     const payload = token.split(".")[1];
     if (!payload) return true;
     const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const decoded = JSON.parse(atob(normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=")));
+    const decoded = JSON.parse(
+      atob(normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=")),
+    );
     return typeof decoded?.exp === "number" && decoded.exp * 1000 <= Date.now() + 30_000;
   } catch {
     return true;
@@ -282,16 +301,16 @@ function isPublicApiRequest(method: string, path: string) {
 }
 
 async function refreshToken(): Promise<boolean> {
-    if (refreshInFlight) return refreshInFlight;
-    refreshInFlight = refreshTokenInternal();
-    try {
-      return await refreshInFlight;
-    } finally {
-      refreshInFlight = null;
-    }
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = refreshTokenInternal();
+  try {
+    return await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
   }
+}
 
-  async function refreshTokenInternal(): Promise<boolean> {
+async function refreshTokenInternal(): Promise<boolean> {
   const session = readSession();
   if (!session?.refresh) return false;
 
@@ -307,7 +326,7 @@ async function refreshToken(): Promise<boolean> {
     });
 
     if (!refreshResponse.ok) return false;
-    const data = await refreshResponse.json() as SupabaseAuthSession;
+    const data = (await refreshResponse.json()) as SupabaseAuthSession;
     if (data?.access_token) {
       writeSession(normalizeSession(data));
       return true;
@@ -324,29 +343,44 @@ async function refreshToken(): Promise<boolean> {
  * refreshes and retries once on 401, and safely reads the error body even
  * when JSON parsing fails (via response.clone()).
  */
-export async function apiRequest<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  retried = false,
+): Promise<T> {
   const headers = new Headers(init.headers);
   const method = (init.method ?? "GET").toUpperCase();
   const isPublicRequest = isPublicApiRequest(method, path);
   let session = readSession();
 
-  if (!isPublicRequest && session?.access && isAccessTokenExpired(session.access) && session.refresh) {
+  if (
+    !isPublicRequest &&
+    session?.access &&
+    isAccessTokenExpired(session.access) &&
+    session.refresh
+  ) {
     await refreshToken();
     session = readSession();
   }
 
   if (!isPublicRequest && !session?.access) {
-    const authError = new Error("Your admin session has expired. Please sign in again.") as Error & { status?: number };
+    const authError = new Error(
+      "Your admin session has expired. Please sign in again.",
+    ) as Error & { status?: number };
     authError.status = 401;
     throw authError;
   }
 
   if (session?.access && !isPublicRequest) headers.set("Authorization", `Bearer ${session.access}`);
-  if (!headers.has("Content-Type") && init.body && typeof init.body === "string") headers.set("Content-Type", "application/json");
+  if (!headers.has("Content-Type") && init.body && typeof init.body === "string")
+    headers.set("Content-Type", "application/json");
 
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path.startsWith("/") ? path : `/${path}`}`, { ...init, headers });
+    response = await fetch(`${API_BASE}${path.startsWith("/") ? path : `/${path}`}`, {
+      ...init,
+      headers,
+    });
   } catch (networkError) {
     console.error(`Network error for ${path}:`, networkError);
     throw new Error("Unable to reach the server. Check your connection and try again.");
@@ -359,7 +393,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
         return apiRequest<T>(path, init, true);
       }
       clearStoredSession();
-      const authError = new Error("Your admin session has expired. Please sign in again.") as Error & { status?: number };
+      const authError = new Error(
+        "Your admin session has expired. Please sign in again.",
+      ) as Error & { status?: number };
       authError.status = 401;
       throw authError;
     }
@@ -369,7 +405,10 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
       // clone() is required: once .json() or .text() consumes the body
       // stream, calling the other on the same response object will throw.
       const payload = await response.clone().json();
-      detail = typeof payload === "string" ? payload : payload?.error ?? payload?.detail ?? payload?.message ?? JSON.stringify(payload);
+      detail =
+        typeof payload === "string"
+          ? payload
+          : (payload?.error ?? payload?.detail ?? payload?.message ?? JSON.stringify(payload));
     } catch {
       try {
         detail = await response.clone().text();
@@ -377,7 +416,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, retrie
         detail = `Request failed with ${response.status}`;
       }
     }
-    const httpError = Object.assign(new Error(detail || `Request failed with ${response.status}`), { status: response.status });
+    const httpError = Object.assign(new Error(detail || `Request failed with ${response.status}`), {
+      status: response.status,
+    });
     throw httpError;
   }
   if (response.status === 204) return null as T;
@@ -442,7 +483,11 @@ async function getProfileSession() {
   }
   if (!session?.access || isAccessTokenExpired(session.access)) {
     if (session?.access || session?.refresh) clearStoredSession();
-    throw new Error(session ? "Your admin session has expired. Please sign in again." : "Please sign in to upload a profile photo.");
+    throw new Error(
+      session
+        ? "Your admin session has expired. Please sign in again."
+        : "Please sign in to upload a profile photo.",
+    );
   }
   return session;
 }
@@ -537,7 +582,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
 export async function getAnalyticsDailyActivity(): Promise<DailyActivity[]> {
   try {
     const response = await apiRequest<any>("/analytics/daily/");
-    const data = Array.isArray(response) ? response : (response?.data || response?.results || []);
+    const data = Array.isArray(response) ? response : response?.data || response?.results || [];
 
     return data.map((item: any) => ({
       date: item?.date || item?.day || "",
@@ -560,24 +605,22 @@ export async function getUsers(pageSize?: number, page: number = 1) {
   try {
     const url = pageSize ? `/users/?page_size=${pageSize}&page=${page}` : "/users/";
     const payload = await apiRequest<any>(url);
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
     const total = payload?.count ?? list.length;
 
     return {
-      results: list.map(
-        (item: any): User => ({
-          id: item?.id || "",
-          full_name: item?.full_name || item?.name || item?.username || "User",
-          username: item?.username || "",
-          email: item?.email || "",
-          role: item?.role || item?.user_type || item?.type || "student",
-          first_name: item?.first_name || "",
-          last_name: item?.last_name || "",
-          created_at: item?.created_at || "",
-          is_verified: item?.is_verified || false,
-          avatar: item?.avatar || "",
-        })
-      ),
+      results: list.map((item: any): User => ({
+        id: item?.id || "",
+        full_name: item?.full_name || item?.name || item?.username || "User",
+        username: item?.username || "",
+        email: item?.email || "",
+        role: item?.role || item?.user_type || item?.type || "student",
+        first_name: item?.first_name || "",
+        last_name: item?.last_name || "",
+        created_at: item?.created_at || "",
+        is_verified: item?.is_verified || false,
+        avatar: item?.avatar || "",
+      })),
       total,
       page,
       pageSize: pageSize || list.length,
@@ -591,27 +634,27 @@ export async function getUsers(pageSize?: number, page: number = 1) {
 /**
  * Get recent users with enhanced data
  */
-export async function getRecentUsers(pageSize: number = 6): Promise<{ results: User[]; total: number }> {
+export async function getRecentUsers(
+  pageSize: number = 6,
+): Promise<{ results: User[]; total: number }> {
   try {
     const payload = await apiRequest<any>(`/users/?page_size=${pageSize}&ordering=-created_at`);
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
     const total = payload?.count ?? list.length;
 
     return {
-      results: list.map(
-        (item: any): User => ({
-          id: item?.id || "",
-          full_name: item?.full_name || item?.name || item?.username || "User",
-          username: item?.username || "",
-          email: item?.email || "",
-          role: item?.role || item?.user_type || item?.type || "student",
-          first_name: item?.first_name || "",
-          last_name: item?.last_name || "",
-          created_at: item?.created_at || "",
-          is_verified: item?.is_verified || false,
-          avatar: item?.avatar || "",
-        })
-      ),
+      results: list.map((item: any): User => ({
+        id: item?.id || "",
+        full_name: item?.full_name || item?.name || item?.username || "User",
+        username: item?.username || "",
+        email: item?.email || "",
+        role: item?.role || item?.user_type || item?.type || "student",
+        first_name: item?.first_name || "",
+        last_name: item?.last_name || "",
+        created_at: item?.created_at || "",
+        is_verified: item?.is_verified || false,
+        avatar: item?.avatar || "",
+      })),
       total,
     };
   } catch (error) {
@@ -626,21 +669,19 @@ export async function getRecentUsers(pageSize: number = 6): Promise<{ results: U
 export async function getStudents() {
   try {
     const payload = await apiRequest<any>("/users/?role=student");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
-    return list.map(
-      (item: any): User => ({
-        id: item?.id || "",
-        full_name: item?.full_name || item?.name || item?.username || "Student",
-        username: item?.username || "",
-        email: item?.email || "",
-        role: "student",
-        first_name: item?.first_name || "",
-        last_name: item?.last_name || "",
-        created_at: item?.created_at || "",
-        is_verified: item?.is_verified || false,
-        avatar: item?.avatar || "",
-      })
-    );
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
+    return list.map((item: any): User => ({
+      id: item?.id || "",
+      full_name: item?.full_name || item?.name || item?.username || "Student",
+      username: item?.username || "",
+      email: item?.email || "",
+      role: "student",
+      first_name: item?.first_name || "",
+      last_name: item?.last_name || "",
+      created_at: item?.created_at || "",
+      is_verified: item?.is_verified || false,
+      avatar: item?.avatar || "",
+    }));
   } catch (error) {
     console.error("Error fetching students:", error);
     return [];
@@ -653,21 +694,19 @@ export async function getStudents() {
 export async function getInstructors() {
   try {
     const payload = await apiRequest<any>("/users/?role=instructor");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
-    return list.map(
-      (item: any): User => ({
-        id: item?.id || "",
-        full_name: item?.full_name || item?.name || item?.username || "Instructor",
-        username: item?.username || "",
-        email: item?.email || "",
-        role: "instructor",
-        first_name: item?.first_name || "",
-        last_name: item?.last_name || "",
-        created_at: item?.created_at || "",
-        is_verified: item?.is_verified || false,
-        avatar: item?.avatar || "",
-      })
-    );
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
+    return list.map((item: any): User => ({
+      id: item?.id || "",
+      full_name: item?.full_name || item?.name || item?.username || "Instructor",
+      username: item?.username || "",
+      email: item?.email || "",
+      role: "instructor",
+      first_name: item?.first_name || "",
+      last_name: item?.last_name || "",
+      created_at: item?.created_at || "",
+      is_verified: item?.is_verified || false,
+      avatar: item?.avatar || "",
+    }));
   } catch (error) {
     console.error("Error fetching instructors:", error);
     return [];
@@ -679,13 +718,15 @@ export async function getInstructors() {
  */
 export async function getCoursesWithPagination(pageSize: number = 5, page: number = 1) {
   try {
-    const payload = await apiRequest<any>(`/courses/?page_size=${pageSize}&page=${page}&ordering=-total_students`);
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+    const payload = await apiRequest<any>(
+      `/courses/?page_size=${pageSize}&page=${page}&ordering=-total_students`,
+    );
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
     const total = payload?.count ?? list.length;
 
     return {
-      results: await Promise.all(list.map(
-        async (item: any): Promise<CourseDetail> => ({
+      results: await Promise.all(
+        list.map(async (item: any): Promise<CourseDetail> => ({
           id: item?.id || item?.slug || "",
           slug: item?.slug || "",
           title: item?.title || "Untitled Course",
@@ -715,8 +756,8 @@ export async function getCoursesWithPagination(pageSize: number = 5, page: numbe
           certificate: item?.certificate || false,
           created_at: item?.created_at || "",
           updated_at: item?.updated_at || "",
-        })
-      )),
+        })),
+      ),
       total,
       page,
       pageSize,
@@ -733,28 +774,26 @@ export async function getCoursesWithPagination(pageSize: number = 5, page: numbe
 export async function getCourses() {
   try {
     const payload = await apiRequest<any>("/courses/");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
-    return list.map(
-      (item: any): Course => ({
-        id: item?.id || item?.slug || "",
-        slug: item?.slug || "",
-        title: item?.title || "Untitled Course",
-        instructor: item?.instructor?.full_name || item?.instructor_name || "Instructor",
-        category: item?.category?.name || item?.category_name || "General",
-        level: item?.level || "All Levels",
-        duration: formatCourseDuration(item?.duration, "0 hours"),
-        students: Number(item?.total_students || item?.students || 0),
-        rating: Number(item?.avg_rating || item?.rating || 0),
-        reviews: Number(item?.reviews || 0),
-        certificate: item?.certificate || false,
-        price: item?.price || "Free",
-        image: item?.image || "network",
-        color: item?.color || "#1F6E5C",
-        description: item?.description || "",
-        progress: item?.progress || 0,
-        modules: Number(item?.modules || item?.total_lessons || 0),
-      })
-    );
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
+    return list.map((item: any): Course => ({
+      id: item?.id || item?.slug || "",
+      slug: item?.slug || "",
+      title: item?.title || "Untitled Course",
+      instructor: item?.instructor?.full_name || item?.instructor_name || "Instructor",
+      category: item?.category?.name || item?.category_name || "General",
+      level: item?.level || "All Levels",
+      duration: formatCourseDuration(item?.duration, "0 hours"),
+      students: Number(item?.total_students || item?.students || 0),
+      rating: Number(item?.avg_rating || item?.rating || 0),
+      reviews: Number(item?.reviews || 0),
+      certificate: item?.certificate || false,
+      price: item?.price || "Free",
+      image: item?.image || "network",
+      color: item?.color || "#1F6E5C",
+      description: item?.description || "",
+      progress: item?.progress || 0,
+      modules: Number(item?.modules || item?.total_lessons || 0),
+    }));
   } catch (error) {
     console.error("Error fetching courses:", error);
     return [];
@@ -814,18 +853,16 @@ export async function getCourseById(courseId: string): Promise<CourseDetail | nu
 export async function getTutors(): Promise<Tutor[]> {
   try {
     const payload = await apiRequest<any>("/users/?role=instructor");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
-    return list.map(
-      (item: any): Tutor => ({
-        id: item?.id || "",
-        name: item?.full_name || item?.name || item?.username || "Tutor",
-        specialty: item?.headline || item?.specialty || "Instructor",
-        students: Number(item?.total_students || item?.students || 0),
-        courses: Number(item?.courses_count || item?.courses || 0),
-        rating: Number(item?.avg_rating || item?.rating || 0),
-        status: item?.is_verified ? "Verified" : "Pending",
-      })
-    );
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
+    return list.map((item: any): Tutor => ({
+      id: item?.id || "",
+      name: item?.full_name || item?.name || item?.username || "Tutor",
+      specialty: item?.headline || item?.specialty || "Instructor",
+      students: Number(item?.total_students || item?.students || 0),
+      courses: Number(item?.courses_count || item?.courses || 0),
+      rating: Number(item?.avg_rating || item?.rating || 0),
+      status: item?.is_verified ? "Verified" : "Pending",
+    }));
   } catch (error) {
     console.error("Error fetching tutors:", error);
     return [];
@@ -837,15 +874,17 @@ export async function getTutors(): Promise<Tutor[]> {
  */
 export async function getCategories() {
   const payload = await apiRequest<any>("/categories/");
-  const list = Array.isArray(payload) ? payload : payload?.results ?? [];
-  const totalStudents = list.reduce((sum: number, cat: any) => sum + Number(cat?.total_students || 0), 0) || 1;
+  const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
+  const totalStudents =
+    list.reduce((sum: number, cat: any) => sum + Number(cat?.total_students || 0), 0) || 1;
 
   return list.map((item: any) => ({
     id: item?.id || "",
     name: item?.name || "Uncategorized",
     students: Number(item?.total_students || 0),
     courses: Number(item?.courses_count || 0),
-    percentage: totalStudents > 0 ? Math.round((Number(item?.total_students || 0) / totalStudents) * 100) : 0,
+    percentage:
+      totalStudents > 0 ? Math.round((Number(item?.total_students || 0) / totalStudents) * 100) : 0,
     color: item?.color || "#15803D",
   }));
 }
@@ -856,7 +895,7 @@ export async function getCategories() {
 export async function getPendingApprovals() {
   try {
     const payload = await apiRequest<any>("/approvals/pending/");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
     return list.map((item: any) => ({
       id: item?.id || "",
       title: item?.title || item?.name || "Item",
@@ -877,7 +916,7 @@ export async function getPendingApprovals() {
 export async function getAdminNotifications() {
   try {
     const payload = await apiRequest<any>("/notifications/");
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
     return list.map((item: any) => ({
       id: item?.id || "",
       title: item?.title || "Notification",
@@ -900,7 +939,8 @@ export async function getGrowthData(period: string = "30d") {
   try {
     const payload = await apiRequest<any>(`/analytics/growth/?period=${period}`);
     if (Array.isArray(payload)) return payload.map((v: any) => Number(v));
-    if (payload?.data && Array.isArray(payload.data)) return payload.data.map((v: any) => Number(v));
+    if (payload?.data && Array.isArray(payload.data))
+      return payload.data.map((v: any) => Number(v));
     return [];
   } catch (error) {
     console.error("Error fetching growth data:", error);
@@ -930,21 +970,19 @@ export async function searchUsers(query: string, role?: string) {
       ? `/users/?search=${encodeURIComponent(query)}&role=${role}`
       : `/users/?search=${encodeURIComponent(query)}`;
     const payload = await apiRequest<any>(url);
-    const list = Array.isArray(payload) ? payload : payload?.results ?? [];
-    return list.map(
-      (item: any): User => ({
-        id: item?.id || "",
-        full_name: item?.full_name || item?.name || item?.username || "User",
-        username: item?.username || "",
-        email: item?.email || "",
-        role: item?.role || item?.user_type || item?.type || "student",
-        first_name: item?.first_name || "",
-        last_name: item?.last_name || "",
-        created_at: item?.created_at || "",
-        is_verified: item?.is_verified || false,
-        avatar: item?.avatar || "",
-      })
-    );
+    const list = Array.isArray(payload) ? payload : (payload?.results ?? []);
+    return list.map((item: any): User => ({
+      id: item?.id || "",
+      full_name: item?.full_name || item?.name || item?.username || "User",
+      username: item?.username || "",
+      email: item?.email || "",
+      role: item?.role || item?.user_type || item?.type || "student",
+      first_name: item?.first_name || "",
+      last_name: item?.last_name || "",
+      created_at: item?.created_at || "",
+      is_verified: item?.is_verified || false,
+      avatar: item?.avatar || "",
+    }));
   } catch (error) {
     console.error("Error searching users:", error);
     return [];
@@ -998,7 +1036,11 @@ export function isCoursePaid(course: any): boolean {
 /**
  * Utility function to get course price display
  */
-export function getCoursePriceDisplay(course: any): { display: string; color: string; isFree: boolean } {
+export function getCoursePriceDisplay(course: any): {
+  display: string;
+  color: string;
+  isFree: boolean;
+} {
   const isPaid = isCoursePaid(course);
 
   if (isPaid) {
