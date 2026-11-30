@@ -1,9 +1,9 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { Award, Clock, Users, Star, Check, ChevronRight, PlayCircle, Globe, Download } from "lucide-react";
+import { Award, Clock, Users, Star, Check, ChevronRight, PlayCircle, Globe, Download, Bookmark, BookmarkCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CourseThumb } from "@/components/course-thumb";
 import { jsPDF } from "jspdf";
-import { enrollInCourse, getCourse, getCourseInstructor, getCourseModules, getCourses, getLocalWishlistCourses, getMyEnrollments, toggleLocalWishlist, type Course, type CourseInstructor } from "@/lib/api";
+import { enrollInCourse, getCourse, getCourseInstructor, getCourseModules, getCourseRating, getCourses, getLocalWishlistCourses, getMyEnrollments, submitCourseRating, toggleLocalWishlist, type Course, type CourseInstructor, type CourseRatingSummary } from "@/lib/api";
 
 export const Route = createFileRoute("/student/course/$slug")({
   loader: async ({ params }) => {
@@ -11,9 +11,10 @@ export const Route = createFileRoute("/student/course/$slug")({
     const listedCourse = courses.find((course) => course.slug === params.slug);
     if (!listedCourse) throw notFound();
     const course = await getCourse(listedCourse.id);
-    const [modulesResult, instructorResult] = await Promise.allSettled([
+    const [modulesResult, instructorResult, ratingResult] = await Promise.allSettled([
       getCourseModules(course.id),
       getCourseInstructor(course.id),
+      getCourseRating(course.id),
     ]);
     let modules: CourseModule[] = [];
     let curriculumError: string | null = null;
@@ -35,7 +36,17 @@ export const Route = createFileRoute("/student/course/$slug")({
         ? instructorResult.reason.message
         : "Could not load instructor details.";
     }
-    return { course, modules, curriculumError, instructor, instructorError };
+    let ratingSummary: CourseRatingSummary | null = null;
+    let ratingError: string | null = null;
+    if (ratingResult.status === "fulfilled") {
+      ratingSummary = ratingResult.value;
+    } else {
+      console.error("Failed to load course ratings:", ratingResult.reason);
+      ratingError = ratingResult.reason instanceof Error
+        ? ratingResult.reason.message
+        : "Could not load course ratings.";
+    }
+    return { course, modules, curriculumError, instructor, instructorError, ratingSummary, ratingError };
   },
   component: CourseDetails,
   notFoundComponent: () => <div className="p-8">Course not found.</div>,
@@ -53,6 +64,13 @@ function CourseDetails() {
   const [instructor, setInstructor] = useState<CourseInstructor | null>(loaderData.instructor);
   const [instructorError, setInstructorError] = useState<string | null>(loaderData.instructorError);
   const [loadingInstructor, setLoadingInstructor] = useState(false);
+  const [ratingSummary, setRatingSummary] = useState<CourseRatingSummary | null>(loaderData.ratingSummary);
+  const [ratingError, setRatingError] = useState<string | null>(loaderData.ratingError);
+  const [loadingRating, setLoadingRating] = useState(false);
+  const [selectedRating, setSelectedRating] = useState(loaderData.ratingSummary?.my_rating ?? 0);
+  const [ratingNote, setRatingNote] = useState(loaderData.ratingSummary?.my_note ?? "");
+  const [savingRating, setSavingRating] = useState(false);
+  const [ratingSaved, setRatingSaved] = useState(false);
   const [enrolled, setEnrolled] = useState(false);
   const [checkingEnrollment, setCheckingEnrollment] = useState(true);
   const [enrolling, setEnrolling] = useState(false);
@@ -60,6 +78,7 @@ function CourseDetails() {
   const [enrollmentMessage, setEnrollmentMessage] = useState<string | null>(null);
   const [isBookmarked, setIsBookmarked] = useState(() => getLocalWishlistCourses().some((item) => item.slug === course.slug));
   const [bookmarking, setBookmarking] = useState(false);
+  const [bookmarkError, setBookmarkError] = useState<string | null>(null);
   const raw = (course.raw ?? {}) as Record<string, any>;
 
   useEffect(() => {
@@ -67,12 +86,20 @@ function CourseDetails() {
     setCurriculumError(loaderData.curriculumError);
     setInstructor(loaderData.instructor);
     setInstructorError(loaderData.instructorError);
+    setRatingSummary(loaderData.ratingSummary);
+    setRatingError(loaderData.ratingError);
+    setSelectedRating(loaderData.ratingSummary?.my_rating ?? 0);
+    setRatingNote(loaderData.ratingSummary?.my_note ?? "");
+    setIsBookmarked(getLocalWishlistCourses().some((item) => item.slug === course.slug));
   }, [
     loaderData.course.id,
     loaderData.modules,
     loaderData.curriculumError,
     loaderData.instructor,
     loaderData.instructorError,
+    loaderData.ratingSummary,
+    loaderData.ratingError,
+    course.slug,
   ]);
 
   useEffect(() => {
@@ -102,14 +129,48 @@ function CourseDetails() {
 
   async function handleBookmark() {
     setBookmarking(true);
-    setEnrollmentError(null);
+    setBookmarkError(null);
     try {
       const nextBookmarked = toggleLocalWishlist(course);
       setIsBookmarked(nextBookmarked);
     } catch (error) {
-      setEnrollmentError(error instanceof Error ? error.message : "Unable to update bookmarks right now.");
+      setBookmarkError(error instanceof Error ? error.message : "Unable to update bookmarks right now.");
     } finally {
       setBookmarking(false);
+    }
+  }
+
+  async function retryRatings() {
+    setLoadingRating(true);
+    setRatingError(null);
+    try {
+      const summary = await getCourseRating(course.id);
+      setRatingSummary(summary);
+      setSelectedRating(summary.my_rating ?? 0);
+      setRatingNote(summary.my_note ?? "");
+    } catch (error) {
+      console.error("Failed to reload course ratings:", error);
+      setRatingError(error instanceof Error ? error.message : "Could not load course ratings.");
+    } finally {
+      setLoadingRating(false);
+    }
+  }
+
+  async function saveCourseRating() {
+    if (!selectedRating || savingRating) return;
+    setSavingRating(true);
+    setRatingError(null);
+    setRatingSaved(false);
+    try {
+      const summary = await submitCourseRating(course.id, selectedRating, ratingNote);
+      setRatingSummary(summary);
+      setSelectedRating(summary.my_rating ?? selectedRating);
+      setRatingNote(summary.my_note ?? "");
+      setRatingSaved(true);
+    } catch (error) {
+      setRatingError(error instanceof Error ? error.message : "Could not save your rating.");
+    } finally {
+      setSavingRating(false);
     }
   }
 
@@ -219,7 +280,9 @@ function CourseDetails() {
     instructor?.profile_picture,
   ].find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? null;
   const accessLabel = raw?.access_label ?? raw?.access_type ?? raw?.access;
-  const hasCourseStats = Boolean(course.rating > 0 || course.students > 0 || course.duration || course.language || course.subtitles);
+  const averageRating = ratingSummary?.avg_rating ?? course.rating;
+  const totalRatings = ratingSummary?.total_reviews ?? course.reviews;
+  const hasCourseStats = Boolean(averageRating > 0 || course.students > 0 || course.duration || course.language || course.subtitles);
   const courseOutcomes = course.learningOutcomes ?? [];
   const courseRequirements = course.requirements ?? [];
   const hasCurriculum = modules.length > 0;
@@ -262,8 +325,8 @@ function CourseDetails() {
 
           {hasCourseStats && (
             <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-muted-foreground">
-              {course.rating > 0 && (
-                <span className="inline-flex items-center gap-1.5"><Star className="h-4 w-4 fill-[var(--gold)] text-[var(--gold)]" /> <span className="text-foreground font-semibold">{course.rating}</span> ({course.reviews.toLocaleString()} reviews)</span>
+              {averageRating > 0 && (
+                <span className="inline-flex items-center gap-1.5"><Star className="h-4 w-4 fill-[var(--gold)] text-[var(--gold)]" /> <span className="text-foreground font-semibold">{averageRating.toFixed(1)}</span> ({totalRatings.toLocaleString()} ratings)</span>
               )}
               {course.students > 0 && (
                 <span className="inline-flex items-center gap-1.5"><Users className="h-4 w-4" /> {course.students.toLocaleString()} students</span>
@@ -276,6 +339,116 @@ function CourseDetails() {
               )}
             </div>
           )}
+
+          <section className="mt-8" aria-label="Course ratings and reviews">
+            <h2 className="text-xl font-semibold">Ratings &amp; reviews</h2>
+            {loadingRating ? (
+              <p className="mt-3 text-sm text-muted-foreground">Loading course ratings...</p>
+            ) : ratingError && !ratingSummary ? (
+              <div role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+                <p className="text-destructive">{ratingError}</p>
+                <button
+                  type="button"
+                  onClick={() => void retryRatings()}
+                  className="mt-3 font-medium text-foreground underline underline-offset-4"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="mt-3 flex flex-wrap items-center gap-4 rounded-xl border border-border bg-secondary/30 p-5">
+                  <div className="flex items-center gap-2 text-2xl font-bold text-primary">
+                    {averageRating.toFixed(1)}
+                    <Star className="h-5 w-5 fill-current" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold">Course rating</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {totalRatings.toLocaleString()} student rating{totalRatings === 1 ? "" : "s"}
+                    </p>
+                  </div>
+                </div>
+                {ratingSummary?.can_rate ? (
+                  <div className="mt-4 rounded-xl border border-border bg-card p-5">
+                    <p className="text-sm font-semibold">
+                      {ratingSummary.my_rating ? "Update your rating" : "Rate this course"}
+                    </p>
+                    <div className="mt-3 flex items-center gap-2" role="group" aria-label="Rate this course from 1 to 5 stars">
+                      {[1, 2, 3, 4, 5].map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-label={`${value} star${value === 1 ? "" : "s"}`}
+                          aria-pressed={selectedRating === value}
+                          disabled={savingRating}
+                          onClick={() => {
+                            setSelectedRating(value);
+                            setRatingSaved(false);
+                          }}
+                          className="rounded p-1 text-[var(--gold)] transition hover:scale-110 disabled:cursor-wait disabled:opacity-50"
+                        >
+                          <Star className={`h-7 w-7 ${value <= selectedRating ? "fill-current" : ""}`} aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                    <label className="mt-4 block">
+                      <span className="text-sm font-medium">Note (optional)</span>
+                      <textarea
+                        value={ratingNote}
+                        onChange={(event) => {
+                          setRatingNote(event.target.value);
+                          setRatingSaved(false);
+                        }}
+                        maxLength={1000}
+                        rows={3}
+                        placeholder="Share a note about your learning experience."
+                        className="mt-2 w-full resize-y rounded-lg border border-border bg-background p-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/20"
+                      />
+                      <span className="mt-1 block text-right text-xs text-muted-foreground">
+                        {ratingNote.length}/1000
+                      </span>
+                    </label>
+                    {selectedRating > 0 && (
+                      <p className="mt-2 text-xs text-muted-foreground">Your rating: {selectedRating} out of 5</p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void saveCourseRating()}
+                      disabled={!selectedRating || savingRating}
+                      className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {savingRating ? "Saving..." : "Save rating"}
+                    </button>
+                    {ratingError && <p role="alert" className="mt-3 text-sm text-red-600">{ratingError}</p>}
+                    {ratingSaved && <p role="status" className="mt-3 text-sm text-green-700">Your rating was saved.</p>}
+                  </div>
+                ) : (
+                  <p className="mt-4 text-sm text-muted-foreground">Only enrolled students can rate this course.</p>
+                )}
+                {ratingSummary?.notes?.length ? (
+                  <div className="mt-5 space-y-3">
+                    {(ratingSummary.notes ?? []).map((entry, index) => (
+                      <article key={`${entry.created_at}-${index}`} className="rounded-xl border border-border bg-card p-4">
+                        <div className="flex items-center justify-between gap-3">
+                          <p className="text-sm font-semibold text-[var(--gold)]">{entry.rating} out of 5 stars</p>
+                          <time dateTime={entry.created_at} className="text-xs text-muted-foreground">
+                            {new Date(entry.created_at).toLocaleDateString()}
+                          </time>
+                        </div>
+                        {entry.note && <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground/80">{entry.note}</p>}
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-4 text-sm text-muted-foreground">No written reviews yet.</p>
+                )}
+                {ratingError && ratingSummary && (
+                  <p role="alert" className="mt-3 text-sm text-destructive">{ratingError}</p>
+                )}
+              </>
+            )}
+          </section>
 
           <section className="mt-10 card-surface p-6">
             <h3 className="text-[18px] font-semibold">Outcomes &amp; Requirements</h3>
@@ -436,10 +609,13 @@ function CourseDetails() {
               type="button"
               onClick={() => void handleBookmark()}
               disabled={bookmarking}
-              className="mt-2 w-full rounded-[14px] border border-border px-4 py-3 text-sm font-medium transition-colors hover:bg-secondary disabled:cursor-wait disabled:opacity-60"
+              aria-pressed={isBookmarked}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-[14px] border border-border px-4 py-3 text-sm font-medium transition-colors hover:bg-secondary disabled:cursor-wait disabled:opacity-60"
             >
+              {isBookmarked ? <BookmarkCheck className="h-4 w-4" aria-hidden="true" /> : <Bookmark className="h-4 w-4" aria-hidden="true" />}
               {bookmarking ? "Updating..." : isBookmarked ? "Remove from bookmarks" : "Add to bookmarks"}
             </button>
+            {bookmarkError && <p role="alert" className="mt-2 text-xs text-destructive">{bookmarkError}</p>}
             <div className="mt-6 space-y-3 text-sm">
               {courseDetails.map((r) => (
                 <div key={r.l} className="flex items-center justify-between border-b border-border pb-2.5 last:border-0">

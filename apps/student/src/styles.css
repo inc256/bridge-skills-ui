@@ -1504,7 +1504,7 @@
   }
 
   .student-skeleton-tabs .skeleton {
-    width: 42%;
+    width: 30%;
   }
 
   .student-skeleton-course {
@@ -2080,16 +2080,19 @@
 
   .student-dashboard-tabs {
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
     margin-bottom: 15px;
     border-bottom: 0;
   }
 
   .student-dashboard-tab {
     flex: 1;
+    min-width: 0;
     padding-bottom: 10px;
-    font-size: 14px;
+    font-size: 12px;
     text-align: center;
+    white-space: normal;
+    line-height: 1.3;
   }
 
   .student-dashboard-tab.active::after {

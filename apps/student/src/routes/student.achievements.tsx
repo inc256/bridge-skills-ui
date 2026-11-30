@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { WeeklyCoursePlan } from "@/components/weekly-course-plan";
 import {
   getAssignmentSubmissions,
   getCourseModules,
@@ -21,6 +22,7 @@ import {
   getStudentXp,
   getModuleAssignments,
   type Certificate,
+  type StudentEnrollment,
 } from "@/lib/api";
 export const Route = createFileRoute("/student/achievements")({
   component: Achievements,
@@ -114,11 +116,11 @@ function Achievements() {
   const [certificates, setCertificates] = useState<LiveCertificate[]>([]);
   const [coursesInProgress, setCoursesInProgress] = useState(0);
   const [coursesCompleted, setCoursesCompleted] = useState(0);
+  const [weeklyEnrollments, setWeeklyEnrollments] = useState<StudentEnrollment[]>([]);
   const [totalEnrollments, setTotalEnrollments] = useState(0);
   const [assignmentCompleted, setAssignmentCompleted] = useState(0);
   const [assignmentTotal, setAssignmentTotal] = useState(0);
   const [currentStreak, setCurrentStreak] = useState(0);
-  const [weeklyCompleted, setWeeklyCompleted] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadAttempt, setReloadAttempt] = useState(0);
@@ -151,7 +153,7 @@ function Achievements() {
           const status = String(enrollment.status ?? "").toLowerCase();
           const progress = Number(enrollment.progress ?? course.progress);
           if (status === "completed" || progress === 100) completed += 1;
-          else inProgress += 1;
+          else if (status !== "expired") inProgress += 1;
         }
 
         const analyticsRecord =
@@ -195,22 +197,17 @@ function Achievements() {
           cursor.setDate(cursor.getDate() - 1);
         }
 
-        const weekStart = new Date();
-        weekStart.setHours(0, 0, 0, 0);
-        weekStart.setDate(weekStart.getDate() - 6);
-        const weeklyLessons = progressRows.filter((record) => {
-          if (!record.completed_at && !record.completed) return false;
-          const rawDate = record.completed_at ?? record.updated_at ?? record.created_at;
-          if (!rawDate) return Boolean(record.completed);
-          const date = new Date(rawDate);
-          return !Number.isNaN(date.getTime()) && date >= weekStart;
-        }).length;
-
         let completedAssignments = 0;
         let totalAssignments = 0;
         const moduleGroups = await Promise.all(
           enrollmentRows
-            .filter((enrollmentValue) => Boolean(asRecord(asRecord(enrollmentValue).course).id))
+            .filter((enrollmentValue) => {
+              const enrollment = asRecord(enrollmentValue);
+              return (
+                String(enrollment.status ?? "").toLowerCase() !== "expired" &&
+                Boolean(asRecord(enrollment.course).id)
+              );
+            })
             .map(async (enrollmentValue) => {
               const enrollment = asRecord(enrollmentValue);
               const course = asRecord(enrollment.course);
@@ -263,13 +260,13 @@ function Achievements() {
         });
 
         if (!active) return;
-        setCoursesInProgress(Math.max(0, analyticsEnrolled - analyticsCompleted));
+        setWeeklyEnrollments(enrollmentRows as StudentEnrollment[]);
+        setCoursesInProgress(inProgress);
         setCoursesCompleted(analyticsCompleted);
         setTotalEnrollments(analyticsEnrolled);
         setAssignmentCompleted(completedAssignments);
         setAssignmentTotal(totalAssignments);
         setCurrentStreak(streak);
-        setWeeklyCompleted(weeklyLessons);
         setLearningDates(activityDates);
         setStreakDates(streakSet);
         setCertificates(liveCertificates);
@@ -336,6 +333,11 @@ function Achievements() {
           accent
         />
       </section>
+
+      <WeeklyCoursePlan
+        enrollments={weeklyEnrollments}
+        onRefresh={() => setReloadAttempt((attempt) => attempt + 1)}
+      />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_2fr]">
         <section
@@ -443,62 +445,6 @@ function Achievements() {
           </div>
         </section>
       </div>
-
-      <section
-        className="rounded-xl border border-border bg-card p-4 sm:p-5"
-        aria-labelledby="weekly-goal-title"
-      >
-        <h2 id="weekly-goal-title" className="text-base font-semibold text-foreground sm:text-lg">
-          Weekly Goal
-        </h2>
-        <div className="flex flex-col items-start gap-5 pt-4 sm:flex-row sm:items-center sm:justify-between sm:py-3">
-          <div className="flex items-center gap-5 sm:gap-7">
-            <div className="grid h-[84px] w-[84px] shrink-0 place-items-center rounded-full border-4 border-[#10b981] sm:h-[100px] sm:w-[100px]">
-              <div className="h-[30px] w-[30px] rounded-full border-[3px] border-[#047857]" />
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <h3 className="text-base font-semibold text-foreground sm:text-lg">
-                {weeklyCompleted} of 5 Lessons Completed
-              </h3>
-              <p className="mb-1 text-sm text-muted-foreground">
-                {weeklyCompleted >= 5
-                  ? "Weekly lesson target reached."
-                  : `${5 - weeklyCompleted} more ${5 - weeklyCompleted === 1 ? "lesson" : "lessons"} to hit weekly target.`}
-              </p>
-              <div
-                className="flex gap-2"
-                aria-label={`${weeklyCompleted} of 5 weekly lessons completed`}
-              >
-                {[1, 2, 3, 4, 5].map((lesson) => (
-                  <span
-                    key={lesson}
-                    className={`grid h-7 w-7 place-items-center text-xs font-semibold text-white ${
-                      lesson <= weeklyCompleted ? "bg-[#065f46]" : "bg-gray-300 dark:bg-gray-600"
-                    }`}
-                    style={{
-                      clipPath:
-                        "polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%)",
-                    }}
-                  >
-                    {lesson}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div
-            className="flex h-[120px] w-[120px] shrink-0 self-end items-center justify-center rounded-full sm:self-auto"
-            style={{
-              background: `conic-gradient(#047857 ${Math.min(100, (weeklyCompleted / 5) * 100)}%, #d1d5db ${Math.min(100, (weeklyCompleted / 5) * 100)}%)`,
-            }}
-            aria-label={`${Math.min(100, Math.round((weeklyCompleted / 5) * 100))}% of weekly goal`}
-          >
-            <div className="grid h-[90px] w-[90px] place-items-center rounded-full border-4 border-dashed border-[#047857]/50 bg-card text-sm font-semibold text-foreground dark:border-emerald-400/50">
-              {Math.min(100, Math.round((weeklyCompleted / 5) * 100))}%
-            </div>
-          </div>
-        </div>
-      </section>
 
       {previewCertificate && (
         <div

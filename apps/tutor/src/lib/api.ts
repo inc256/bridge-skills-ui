@@ -40,6 +40,20 @@ export type CourseCategory = {
   slug: string;
 };
 
+export type WeeklyPlanTask = {
+  id: string;
+  title: string;
+  module_id?: string;
+  lesson_id?: string;
+};
+
+export type WeeklyPlanWeek = {
+  week_number: number;
+  title: string;
+  focus: string;
+  tasks: WeeklyPlanTask[];
+};
+
 export type TutorProfile = {
   id: string;
   username: string;
@@ -783,7 +797,7 @@ export type CourseWritePayload = {
   slug: string;
   summary: string;
   description: string;
-  level: "Fundamental" | "Intermediate" | "Advanced";
+  level: "General" | "Fundamental" | "Intermediate" | "Advanced";
   status?: "Draft" | "Published" | "Cancelled";
   category_id?: string | null;
   price?: number;
@@ -792,6 +806,8 @@ export type CourseWritePayload = {
   outcomes?: string[];
   requirements?: string[];
   certificate?: boolean;
+  timeframe_days?: number;
+  weekly_plan?: WeeklyPlanWeek[];
 };
 
 export async function createCourse(course: CourseWritePayload) {
@@ -824,21 +840,14 @@ export async function getCourseLessons(courseSlug: string) {
   return modules.flatMap((module: any) => module.lessons ?? []);
 }
 
-export async function getCourseReviews(courseSlug: string) {
-  try {
-    const payload = await apiRequest<any>(`/courses/${courseSlug}/reviews/`);
-    return Array.isArray(payload) ? payload : (payload?.results ?? []);
-  } catch {
-    return [];
-  }
-}
-
 export async function getProfile() {
   const response = await apiRequest<{ profile: any }>("/me/");
   const profile = response.profile;
   const metadata = readSession()?.user?.metadata ?? {};
+  const sessionUser = readSession()?.user;
   return {
     ...profile,
+    id: sessionUser?.id ?? profile?.id ?? profile?.user_id ?? null,
     first_name: metadata.first_name ?? profile?.first_name,
     second_name: metadata.second_name ?? profile?.second_name,
     email: readSession()?.user?.email ?? profile?.email,

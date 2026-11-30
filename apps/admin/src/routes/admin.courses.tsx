@@ -24,7 +24,7 @@ interface Course {
   instructor: string;
   category: string;
   category_id: string;
-  level: 'Fundamental' | 'Intermediate' | 'Advanced';
+  level: 'General' | 'Fundamental' | 'Intermediate' | 'Advanced';
   status: 'draft' | 'published' | 'cancelled';
   price: string | number;
   currency: string | null;
@@ -36,6 +36,7 @@ interface Course {
 
 function normalizeCourseLevel(value: unknown): Course['level'] {
   const level = String(value || '').toLowerCase();
+  if (level === 'general') return 'General';
   if (level === 'intermediate') return 'Intermediate';
   if (level === 'advanced') return 'Advanced';
   return 'Fundamental';
@@ -78,7 +79,7 @@ interface CourseForm {
   slug: string;
   summary: string;
   description: string;
-  level: 'Fundamental' | 'Intermediate' | 'Advanced';
+  level: 'General' | 'Fundamental' | 'Intermediate' | 'Advanced';
   status: 'Draft' | 'Published' | 'Cancelled';
   price: string;
   currency: string;
@@ -702,7 +703,7 @@ function AdminCourses() {
                   onChange={handleChange('level')} 
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
                 >
-                  {['Fundamental', 'Intermediate', 'Advanced'].map(l => (
+                  {['General', 'Fundamental', 'Intermediate', 'Advanced'].map(l => (
                     <option key={l} value={l}>{l}</option>
                   ))}
                 </select>

@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { CourseCard } from "@/components/course-card";
 import { CourseThumb } from "@/components/course-thumb";
 import { StudentDashboardSkeleton } from "@/components/student-dashboard-skeleton";
+import { WeeklyCoursePlan } from "@/components/weekly-course-plan";
 import {
   getCourseModules,
   getCourses,
@@ -23,6 +24,7 @@ import {
   getProfile,
   getSavedLiveCourses,
   type Course,
+  type StudentEnrollment,
 } from "@/lib/api";
 
 export const Route = createFileRoute("/student/dashboard")({
@@ -30,14 +32,9 @@ export const Route = createFileRoute("/student/dashboard")({
   pendingComponent: StudentDashboardSkeleton,
 });
 
-interface Enrollment {
-  id: string;
-  course: Course | null;
-  status: string;
-  progress?: number;
-}
+type Enrollment = StudentEnrollment;
 
-type DashboardTab = "in-progress" | "completed";
+type DashboardTab = "in-progress" | "completed" | "saved";
 
 interface DashboardCourse {
   course: Course;
@@ -116,7 +113,10 @@ function Dashboard() {
 
         const progressEntries = await Promise.all(
           enrollmentList.map(async (enrollment) => {
-            if (!enrollment.course) return [enrollment.id ?? enrollment.course?.id, null] as const;
+            if (!enrollment.course) return [enrollment.id, null] as const;
+            if (enrollment.status.toLowerCase() === "expired") {
+              return [enrollment.id, null] as const;
+            }
             if (enrollment.status.toLowerCase() === "completed")
               return [enrollment.id, 100] as const;
 
@@ -199,7 +199,10 @@ function Dashboard() {
     (enrollment) =>
       enrollment.status.toLowerCase() === "completed" || getProgress(enrollment) === 100,
   );
-  const inProgress = linkedEnrollments.filter((enrollment) => !completed.includes(enrollment));
+  const inProgress = linkedEnrollments.filter(
+    (enrollment) =>
+      enrollment.status.toLowerCase() !== "expired" && !completed.includes(enrollment),
+  );
   const enrolledSlugs = new Set(linkedEnrollments.map((enrollment) => enrollment.course.slug));
   const savedCourses = getSavedLiveCourses(courses);
   const recommendedCourses = courses
@@ -218,6 +221,12 @@ function Dashboard() {
       mobileLabel: "Completed",
       count: completed.length,
     },
+    {
+      id: "saved",
+      desktopLabel: "Saved Courses",
+      mobileLabel: "Saved",
+      count: savedCourses.length,
+    },
   ];
 
   const displayedCourses: DashboardCourse[] =
@@ -230,14 +239,16 @@ function Dashboard() {
           actionDetail: enrollment.course.duration || "Course details",
           destination: "course",
         }))
-      : completed.map((enrollment) => ({
+      : activeTab === "completed"
+      ? completed.map((enrollment) => ({
           course: enrollment.course,
           progress: getProgress(enrollment),
           badge: "COMPLETED",
           action: "View course",
           actionDetail: enrollment.course.duration,
           destination: "course",
-        }));
+        }))
+      : [];
 
   const statsCards = [
     {
@@ -327,15 +338,30 @@ function Dashboard() {
           role="tabpanel"
           aria-labelledby={`student-tab-${activeTab}`}
         >
-          {displayedCourses.length === 0 ? (
+          {activeTab === "saved" ? (
+            savedCourses.length > 0 ? (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {savedCourses.map((course) => (
+                  <CourseCard key={course.id} course={course} />
+                ))}
+              </div>
+            ) : (
+              <div className="student-empty-courses">
+                <Bookmark aria-hidden="true" />
+                <p>No saved courses yet.</p>
+                <p className="text-sm text-muted-foreground">
+                  Bookmark a course to keep it handy here.
+                </p>
+                <Link to="/student/explore">
+                  Browse courses <ArrowRight aria-hidden="true" />
+                </Link>
+              </div>
+            )
+          ) : displayedCourses.length === 0 ? (
             <div className="student-empty-courses">
               <BookOpen aria-hidden="true" />
               <p>
-                {activeTab === "in-progress"
-                  ? "No courses in progress yet."
-                  : activeTab === "completed"
-                    ? "No completed courses yet."
-                    : "No courses to show yet."}
+                {activeTab === "in-progress" ? "No courses in progress yet." : "No completed courses yet."}
               </p>
               <p className="text-sm text-muted-foreground">
                 {activeTab === "completed"
@@ -418,48 +444,10 @@ function Dashboard() {
           )}
         </section>
 
-        <section className="mt-8 space-y-4" aria-labelledby="student-saved-courses-heading">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h3
-                id="student-saved-courses-heading"
-                className="text-xl font-semibold text-foreground"
-              >
-                Saved courses
-              </h3>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Your saved courses, matched against the current course catalog.
-              </p>
-            </div>
-            <Link
-              to="/student/bookmarks"
-              className="text-sm font-medium text-primary hover:underline"
-            >
-              View all →
-            </Link>
-          </div>
-          {savedCourses.length > 0 ? (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {savedCourses.slice(0, 3).map((course) => (
-                <CourseCard key={course.id} course={course} />
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-dashed border-border p-6 text-center">
-              <Bookmark className="mx-auto h-7 w-7 text-muted-foreground" aria-hidden="true" />
-              <p className="mt-2 text-sm font-medium">No saved courses yet</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Bookmark a course to keep it handy here.
-              </p>
-              <Link
-                to="/student/explore"
-                className="mt-3 inline-flex text-sm font-medium text-primary hover:underline"
-              >
-                Browse courses
-              </Link>
-            </div>
-          )}
-        </section>
+        <WeeklyCoursePlan
+          enrollments={enrollments}
+          onRefresh={() => setLoadAttempt((attempt) => attempt + 1)}
+        />
 
         <section className="mt-10 space-y-4" aria-labelledby="student-recommended-courses-heading">
           <div className="flex flex-wrap items-end justify-between gap-3">

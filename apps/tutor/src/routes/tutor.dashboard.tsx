@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CourseThumb } from "@/components/course-thumb";
-import { getCourses, getTutorAnalytics, type Course } from "@/lib/api";
+import { getPublishedTutorCourses, getTutorAnalytics, type Course } from "@/lib/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/lib/auth";
 
@@ -71,7 +71,7 @@ function TutorDashboardSkeleton() {
 }
 
 export function TutorDashboard() {
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const [courses, setCourses] = useState<Course[]>([]);
   const [totalStudents, setTotalStudents] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -93,23 +93,37 @@ export function TutorDashboard() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([getCourses(), getTutorAnalytics()])
+    if (authLoading)
+      return () => {
+        active = false;
+      };
+    if (!user?.id) {
+      setError("Your tutor profile could not be identified.");
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+    Promise.all([getPublishedTutorCourses(user.id), getTutorAnalytics()])
       .then(([items, analytics]) => {
         if (!active) return;
         setCourses(items);
         const metrics = Array.isArray(analytics?.course_metrics) ? analytics.course_metrics : [];
-        const summedStudents = metrics.reduce((total: number, metric: any) => {
+        const ownedCourseIds = new Set(items.map((course) => course.id));
+        const ownedMetrics = metrics.filter((metric: any) => {
+          const metricCourse = metric?.course ?? {};
+          const metricCourseId = String(
+            metric.course_id ?? metric.course_id_id ?? metricCourse.id ?? "",
+          );
+          return Boolean(metricCourseId) && ownedCourseIds.has(metricCourseId);
+        });
+        const summedStudents = ownedMetrics.reduce((total: number, metric: any) => {
           const count = Number(
             metric.enrollment_count ?? metric.students_enrolled ?? metric.enrolled_students ?? 0,
           );
           return total + (Number.isFinite(count) ? count : 0);
         }, 0);
-        const reportedStudents = Number(analytics?.students_enrolled ?? 0);
-        setTotalStudents(
-          Number.isFinite(reportedStudents) && reportedStudents > 0
-            ? reportedStudents
-            : summedStudents,
-        );
+        setTotalStudents(summedStudents);
       })
       .catch((cause: unknown) => {
         if (active) setError(cause instanceof Error ? cause.message : "Could not load courses.");
@@ -120,7 +134,7 @@ export function TutorDashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, user?.id]);
 
   if (loading) {
     return <TutorDashboardSkeleton />;

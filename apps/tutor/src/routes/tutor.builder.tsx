@@ -16,6 +16,7 @@ import {
   updateTutorLesson,
   updateTutorModule,
   type CourseWritePayload,
+  type WeeklyPlanWeek,
 } from "@/lib/api";
 import { TutorPageSkeleton } from "@/components/tutor-page-skeleton";
 
@@ -27,8 +28,8 @@ export const Route = createFileRoute("/tutor/builder")({
   pendingComponent: () => <TutorPageSkeleton variant="builder" />,
 });
 
-const steps = ["Details", "Outcomes & Requirements", "Curriculum", "Preview"];
-const courseLevels = ["Fundamental", "Intermediate", "Advanced"] as const;
+const steps = ["Details", "Outcomes & Requirements", "Curriculum", "Weekly Plan", "Preview"];
+const courseLevels = ["General", "Fundamental", "Intermediate", "Advanced"] as const;
 const courseStatuses = ["Draft", "Published", "Cancelled"] as const;
 const courseCurrencies = [
   { code: "UGX", label: "UGX - Ugandan shilling" },
@@ -56,6 +57,8 @@ type BuilderCourse = {
   price: string;
   currency: string;
   certificateEnabled: boolean;
+  timeframeDays: string;
+  weeklyPlan: WeeklyPlanWeek[];
 };
 
 type CurriculumLesson = {
@@ -89,7 +92,40 @@ const emptyCourse: BuilderCourse = {
   price: "0",
   currency: "",
   certificateEnabled: false,
+  timeframeDays: "30",
+  weeklyPlan: [],
 };
+
+function normalizeWeeklyPlan(value: unknown): WeeklyPlanWeek[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((week, index) => {
+    if (typeof week !== "object" || week === null) return [];
+    const record = week as Record<string, unknown>;
+    const tasks = Array.isArray(record.tasks)
+      ? record.tasks.flatMap((task) => {
+          if (typeof task !== "object" || task === null) return [];
+          const item = task as Record<string, unknown>;
+          if (typeof item.title !== "string" || !item.title.trim()) return [];
+          return [
+            {
+              id: typeof item.id === "string" ? item.id : crypto.randomUUID(),
+              title: item.title,
+              ...(typeof item.module_id === "string" ? { module_id: item.module_id } : {}),
+              ...(typeof item.lesson_id === "string" ? { lesson_id: item.lesson_id } : {}),
+            },
+          ];
+        })
+      : [];
+    return [
+      {
+        week_number: index + 1,
+        title: typeof record.title === "string" ? record.title : `Week ${index + 1}`,
+        focus: typeof record.focus === "string" ? record.focus : "",
+        tasks,
+      },
+    ];
+  });
+}
 
 function normalizeTextItems(value: unknown): string[] {
   return Array.isArray(value)
@@ -206,14 +242,73 @@ function Builder() {
   const [categories, setCategories] = useState<Awaited<ReturnType<typeof getCourseCategories>>>([]);
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [modules, setModules] = useState<CurriculumModule[]>([]);
+  const [newWeeklyTaskTitles, setNewWeeklyTaskTitles] = useState<Record<number, string>>({});
+  const [newWeeklySelections, setNewWeeklySelections] = useState<
+    Record<number, { moduleId: string; lessonId: string }>
+  >({});
 
   const progress = Math.round((step / (steps.length - 1)) * 100);
   const lessonCount = modules.reduce((count, module) => count + module.lessons.length, 0);
+  const savedModules = modules.filter((module) => module.id);
 
   const update = <K extends keyof BuilderCourse>(field: K, value: BuilderCourse[K]) => {
     setCourse((current) => ({ ...current, [field]: value }));
     setSaveMessage(null);
   };
+
+  const updateWeeklyPlan = (updater: (current: WeeklyPlanWeek[]) => WeeklyPlanWeek[]) => {
+    update(
+      "weeklyPlan",
+      updater(course.weeklyPlan).map((week, index) => ({
+        ...week,
+        week_number: index + 1,
+      })),
+    );
+  };
+
+  function addWeeklyTask(weekIndex: number) {
+    const title = (newWeeklyTaskTitles[weekIndex] ?? "").trim();
+    if (!title) return;
+    updateWeeklyPlan((weeks) =>
+      weeks.map((week, index) =>
+        index === weekIndex
+          ? { ...week, tasks: [...week.tasks, { id: crypto.randomUUID(), title }] }
+          : week,
+      ),
+    );
+    setNewWeeklyTaskTitles((current) => ({ ...current, [weekIndex]: "" }));
+  }
+
+  function addWeeklyCurriculumTask(weekIndex: number) {
+    const selection = newWeeklySelections[weekIndex];
+    const module = modules.find((item) => item.id === selection?.moduleId);
+    if (!module?.id) return;
+    const lesson = module.lessons.find((item) => item.id === selection.lessonId);
+    if (selection.lessonId && !lesson) return;
+
+    updateWeeklyPlan((weeks) =>
+      weeks.map((week, index) =>
+        index === weekIndex
+          ? {
+              ...week,
+              tasks: [
+                ...week.tasks,
+                {
+                  id: crypto.randomUUID(),
+                  title: lesson ? `${module.title}: ${lesson.title}` : module.title,
+                  module_id: module.id,
+                  ...(lesson?.id ? { lesson_id: lesson.id } : {}),
+                },
+              ],
+            }
+          : week,
+      ),
+    );
+    setNewWeeklySelections((current) => ({
+      ...current,
+      [weekIndex]: { moduleId: "", lessonId: "" },
+    }));
+  }
 
   async function handleThumbnailUpload(file: File) {
     setThumbnailUploading(true);
@@ -244,6 +339,8 @@ function Builder() {
     setStep(0);
     setCourse({ ...emptyCourse });
     setModules([]);
+    setNewWeeklyTaskTitles({});
+    setNewWeeklySelections({});
     originalModulesRef.current = [];
     setCategories([]);
     setCategoryError(null);
@@ -306,6 +403,8 @@ function Builder() {
             certificateEnabled: Boolean(
               data?.certificate ?? data?.certificate_enabled ?? data?.has_certificate ?? false,
             ),
+            timeframeDays: String(data?.timeframe_days ?? 30),
+            weeklyPlan: normalizeWeeklyPlan(data?.weekly_plan),
           });
           setModules(loadedModules);
           originalModulesRef.current = loadedModules;
@@ -427,6 +526,11 @@ function Builder() {
       throw new Error("Price must be a non-negative whole number. Enter 0 for a free course.");
     }
 
+    const timeframeDays = Number(course.timeframeDays);
+    if (!Number.isInteger(timeframeDays) || timeframeDays < 1 || timeframeDays > 3650) {
+      throw new Error("Course timeframe must be a whole number between 1 and 3650 days.");
+    }
+
     const slug = course.title
       .trim()
       .toLowerCase()
@@ -446,6 +550,7 @@ function Builder() {
       price,
       currency: course.currency.trim() || null,
       certificate: course.certificateEnabled,
+      timeframe_days: timeframeDays,
     };
   }
 
@@ -474,6 +579,12 @@ function Builder() {
       await patchCourse(editingId, { outcomes, requirements });
       setCourse((current) => ({ ...current, outcomes, requirements }));
       setSaveMessage("Learning outcomes and requirements saved.");
+      return;
+    }
+    if (step === 3) {
+      if (!editingId) throw new Error("Save course details before adding a weekly plan.");
+      await patchCourse(editingId, { weekly_plan: course.weeklyPlan });
+      setSaveMessage("Weekly learning plan saved.");
       return;
     }
     if (step !== 2) return;
@@ -620,6 +731,25 @@ function Builder() {
                     onChange={(event) => update("certificateEnabled", event.target.checked)}
                     className="h-5 w-5 accent-[#22c55e]"
                   />
+                </label>
+
+                <label className="flex flex-col gap-2 md:col-span-2">
+                  <span className="text-sm text-[#1f2937] dark:text-[#e5e7eb]">
+                    Course timeframe (days)
+                  </span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="3650"
+                    step="1"
+                    value={course.timeframeDays}
+                    onChange={(event) => update("timeframeDays", event.target.value)}
+                    className="w-full rounded-lg border border-[#e5e7eb] bg-white px-4 py-3 text-[15px] text-[#1f2937] outline-none focus:border-[#00c17a] dark:border-[#293b30] dark:bg-[#111b16] dark:text-white"
+                  />
+                  <span className="text-xs text-[#6b7280] dark:text-[#a6b8aa]">
+                    Students get this many days, followed by one equal-length extension if they have
+                    not completed the course.
+                  </span>
                 </label>
 
                 <div className="space-y-4 md:col-span-2">
@@ -1053,6 +1183,198 @@ function Builder() {
               )}
 
               {step === 3 && (
+                <section className="mt-6 space-y-4" aria-labelledby="weekly-plan-title">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 id="weekly-plan-title" className="text-sm font-semibold text-[#1f2937] dark:text-white">
+                        Weekly learning plan
+                      </h2>
+                      <p className="mt-1 text-xs text-[#6b7280] dark:text-[#a6b8aa]">
+                        Build weekly goals around the curriculum you just added.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateWeeklyPlan((weeks) => [
+                          ...weeks,
+                          { week_number: weeks.length + 1, title: `Week ${weeks.length + 1}`, focus: "", tasks: [] },
+                        ])
+                      }
+                      className="inline-flex items-center gap-2 rounded-lg border border-[#00c17a] px-3 py-2 text-sm font-medium text-[#047857] hover:bg-[#f0fdf4] dark:hover:bg-[#17251d]"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" /> Add week
+                    </button>
+                  </div>
+                  {course.weeklyPlan.length === 0 && (
+                    <p className="rounded-lg border border-dashed border-[#e5e7eb] px-4 py-6 text-center text-sm text-[#6b7280] dark:border-[#293b30] dark:text-[#a6b8aa]">
+                      No weekly goals added yet.
+                    </p>
+                  )}
+                  {course.weeklyPlan.map((week, weekIndex) => (
+                    <article key={week.week_number} className="space-y-3 rounded-lg border border-[#e5e7eb] p-4 dark:border-[#293b30]">
+                      <div className="flex items-center justify-between gap-3">
+                        <h3 className="text-sm font-semibold text-[#1f2937] dark:text-white">Week {week.week_number}</h3>
+                        <button
+                          type="button"
+                          aria-label={`Remove week ${week.week_number}`}
+                          onClick={() => {
+                            updateWeeklyPlan((weeks) => weeks.filter((_, index) => index !== weekIndex));
+                            setNewWeeklyTaskTitles({});
+                            setNewWeeklySelections({});
+                          }}
+                          className="text-[#9ca3af] transition hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <input
+                        aria-label={`Week ${week.week_number} title`}
+                        value={week.title}
+                        onChange={(event) =>
+                          updateWeeklyPlan((weeks) => weeks.map((item, index) =>
+                            index === weekIndex ? { ...item, title: event.target.value } : item,
+                          ))
+                        }
+                        placeholder="Weekly goal title"
+                        className="w-full rounded-lg border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#1f2937] outline-none focus:border-[#00c17a] dark:border-[#293b30] dark:bg-[#111b16] dark:text-white"
+                      />
+                      <textarea
+                        aria-label={`Week ${week.week_number} focus`}
+                        value={week.focus}
+                        onChange={(event) =>
+                          updateWeeklyPlan((weeks) => weeks.map((item, index) =>
+                            index === weekIndex ? { ...item, focus: event.target.value } : item,
+                          ))
+                        }
+                        placeholder="What should students focus on this week?"
+                        className="min-h-16 w-full rounded-lg border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#1f2937] outline-none focus:border-[#00c17a] dark:border-[#293b30] dark:bg-[#111b16] dark:text-white"
+                      />
+                      <ul className="space-y-2">
+                        {week.tasks.map((task, taskIndex) => (
+                          <li key={task.id} className="flex items-center gap-2">
+                            <input
+                              aria-label={`Week ${week.week_number} task ${taskIndex + 1}`}
+                              value={task.title}
+                              onChange={(event) =>
+                                updateWeeklyPlan((weeks) => weeks.map((item, index) =>
+                                  index === weekIndex
+                                    ? { ...item, tasks: item.tasks.map((entry, entryIndex) =>
+                                      entryIndex === taskIndex ? { ...entry, title: event.target.value } : entry,
+                                    ) }
+                                    : item,
+                                ))
+                              }
+                              className="min-w-0 flex-1 rounded-lg border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#1f2937] outline-none focus:border-[#00c17a] dark:border-[#293b30] dark:bg-[#111b16] dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Remove week ${week.week_number} task ${taskIndex + 1}`}
+                              onClick={() =>
+                                updateWeeklyPlan((weeks) => weeks.map((item, index) =>
+                                  index === weekIndex
+                                    ? { ...item, tasks: item.tasks.filter((_, entryIndex) => entryIndex !== taskIndex) }
+                                    : item,
+                                ))
+                              }
+                              className="text-[#9ca3af] transition hover:text-red-600"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="space-y-2 rounded-lg border border-dashed border-[#d1d5db] p-3 dark:border-[#3a4b40]">
+                        <p className="text-xs font-medium text-[#4b5563] dark:text-[#d1d5db]">
+                          Add a task from the curriculum
+                        </p>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <select
+                            aria-label={`Week ${week.week_number} curriculum module`}
+                            value={newWeeklySelections[weekIndex]?.moduleId ?? ""}
+                            disabled={savedModules.length === 0}
+                            onChange={(event) =>
+                              setNewWeeklySelections((current) => ({
+                                ...current,
+                                [weekIndex]: { moduleId: event.target.value, lessonId: "" },
+                              }))
+                            }
+                            className="min-w-0 rounded-lg border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#1f2937] dark:border-[#293b30] dark:bg-[#111b16] dark:text-white"
+                          >
+                            <option value="">Choose a module</option>
+                            {savedModules.map((module) => (
+                              <option key={module.id} value={module.id}>{module.title}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label={`Week ${week.week_number} curriculum lesson`}
+                            value={newWeeklySelections[weekIndex]?.lessonId ?? ""}
+                            disabled={!newWeeklySelections[weekIndex]?.moduleId}
+                            onChange={(event) =>
+                              setNewWeeklySelections((current) => ({
+                                ...current,
+                                [weekIndex]: {
+                                  moduleId: current[weekIndex]?.moduleId ?? "",
+                                  lessonId: event.target.value,
+                                },
+                              }))
+                            }
+                            className="min-w-0 rounded-lg border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#1f2937] disabled:opacity-50 dark:border-[#293b30] dark:bg-[#111b16] dark:text-white"
+                          >
+                            <option value="">Whole module</option>
+                            {modules
+                              .find((module) => module.id === newWeeklySelections[weekIndex]?.moduleId)
+                              ?.lessons.filter((lesson) => lesson.id)
+                              .map((lesson) => (
+                                <option key={lesson.id} value={lesson.id}>{lesson.title}</option>
+                              ))}
+                          </select>
+                        </div>
+                        {savedModules.length === 0 && (
+                          <p className="text-xs text-[#6b7280] dark:text-[#a6b8aa]">
+                            Add and save a curriculum module before linking a weekly task.
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => addWeeklyCurriculumTask(weekIndex)}
+                          disabled={!newWeeklySelections[weekIndex]?.moduleId}
+                          className="rounded-lg border border-[#00c17a] px-3 py-2 text-sm font-medium text-[#047857] disabled:cursor-not-allowed disabled:opacity-50 dark:text-[#86efac]"
+                        >
+                          Add selected curriculum item
+                        </button>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          aria-label={`New task for week ${week.week_number}`}
+                          value={newWeeklyTaskTitles[weekIndex] ?? ""}
+                          onChange={(event) =>
+                            setNewWeeklyTaskTitles((current) => ({ ...current, [weekIndex]: event.target.value }))
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              addWeeklyTask(weekIndex);
+                            }
+                          }}
+                          placeholder="Add a checklist task"
+                          className="min-w-0 flex-1 rounded-lg border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#1f2937] outline-none focus:border-[#00c17a] dark:border-[#293b30] dark:bg-[#111b16] dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => addWeeklyTask(weekIndex)}
+                          disabled={!(newWeeklyTaskTitles[weekIndex] ?? "").trim()}
+                          className="rounded-lg bg-[#22c55e] px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+                        >
+                          Add task
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+
+              {step === 4 && (
                 <div className="mt-6">
                   <div className="rounded-xl border border-[#e5e7eb] p-5 dark:border-[#293b30]">
                     <p className="text-xs font-semibold uppercase tracking-wider text-[#059669]">

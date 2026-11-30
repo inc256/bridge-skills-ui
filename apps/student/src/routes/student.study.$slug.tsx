@@ -8,14 +8,17 @@ import { useEffect, useState, useMemo, useRef } from "react";
 import { getLocalStudyProgress, getLocalStudyState, saveLocalLessonPosition, saveLocalStudyState } from "@/lib/study-progress";
 import {
   getCourse,
+  getCourseRating,
   getCourses,
   getCourseModules,
   getLessonProgress,
   getQuiz,
   getQuizzesForLesson,
   markLessonComplete,
+  submitCourseRating,
   submitQuizAnswers,
   type Course,
+  type CourseRatingSummary,
 } from "@/lib/api";
 import { AudioPlayer } from "@/components/audio-player";
 import { PdfViewer } from "@/components/pdf-viewer";
@@ -33,10 +36,11 @@ export const Route = createFileRoute("/student/study/$slug")({
     const courses = await getCourses();
     const listedCourse = courses.find((course) => course.slug === params.slug);
     if (!listedCourse) throw notFound();
-    const [course, modules, progressRecords] = await Promise.all([
+    const [course, modules, progressRecords, ratingSummary] = await Promise.all([
       getCourse(listedCourse.id),
       getCourseModules(listedCourse.id),
       getLessonProgress(),
+      getCourseRating(listedCourse.id),
     ]);
     const completedLessonIds = new Set(progressRecords
       .filter((record: any) => Boolean(record.completed_at ?? record.completed))
@@ -48,7 +52,7 @@ export const Route = createFileRoute("/student/study/$slug")({
         completed: lesson.completed || completedLessonIds.has(String(lesson.id)),
       })),
     }));
-    return { course, modules: loadedModules, enrollmentProgress: 0 };
+    return { course, modules: loadedModules, enrollmentProgress: 0, ratingSummary };
   },
   component: StudyInterface,
 });
@@ -62,6 +66,12 @@ function StudyInterface() {
   const [activeTab, setActiveTab] = useState<"Overview" | "Notes" | "Announcements" | "Reviews" | "Learning tools">("Overview");
   const [courseNote, setCourseNote] = useState("");
   const [modules, setModules] = useState<any[]>(initialModules ?? []);
+  const [ratingSummary, setRatingSummary] = useState<CourseRatingSummary>(loaderData.ratingSummary);
+  const [ratingError, setRatingError] = useState<string | null>(null);
+  const [savingRating, setSavingRating] = useState(false);
+  const [selectedRating, setSelectedRating] = useState(loaderData.ratingSummary.my_rating ?? 0);
+  const [ratingNote, setRatingNote] = useState(loaderData.ratingSummary.my_note ?? "");
+  const [ratingSaved, setRatingSaved] = useState(false);
   const [quizzes, setQuizzes] = useState<any[]>([]);
   const [activeQuiz, setActiveQuiz] = useState<any | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
@@ -90,6 +100,24 @@ function StudyInterface() {
   const [selectedResource, setSelectedResource] = useState<{ label: string; url: string; type: "pdf" | "ppt" | "audio" } | null>(null);
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
   const [savedPosition, setSavedPosition] = useState(0);
+
+  async function saveCourseRating() {
+    if (!selectedRating || savingRating) return;
+    setSavingRating(true);
+    setRatingError(null);
+    setRatingSaved(false);
+    try {
+      const updatedSummary = await submitCourseRating(course.id, selectedRating, ratingNote);
+      setRatingSummary(updatedSummary);
+      setSelectedRating(updatedSummary.my_rating ?? selectedRating);
+      setRatingNote(updatedSummary.my_note ?? "");
+      setRatingSaved(true);
+    } catch (error) {
+      setRatingError(error instanceof Error ? error.message : "Could not save your rating.");
+    } finally {
+      setSavingRating(false);
+    }
+  }
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
@@ -1319,10 +1347,10 @@ function StudyInterface() {
                   <div className="student-study-stats">
                     <div className="student-study-stat">
                       <div className="flex items-center gap-1.5 text-base font-bold text-primary">
-                        {course.rating.toFixed(1)}
+                        {ratingSummary.avg_rating.toFixed(1)}
                         <Star className="h-4 w-4 fill-current" aria-hidden="true" />
                       </div>
-                      <span>{course.reviews.toLocaleString()} ratings</span>
+                      <span>{ratingSummary.total_reviews.toLocaleString()} ratings</span>
                     </div>
                     <div className="student-study-stat">
                       <strong>{course.students.toLocaleString()}</strong>
@@ -1392,18 +1420,112 @@ function StudyInterface() {
               )}
 
               {activeTab === "Reviews" && (
-                <section aria-label="Course reviews">
-                  <h2 className="text-xl font-bold">Learner reviews</h2>
+                <section aria-label="Course ratings">
+                  <h2 className="text-xl font-bold">Course rating</h2>
                   <div className="mt-5 flex flex-wrap items-center gap-4 rounded-xl border border-border bg-secondary/30 p-5">
                     <div className="flex items-center gap-2 text-2xl font-bold text-primary">
-                      {course.rating.toFixed(1)}
+                      {ratingSummary.avg_rating.toFixed(1)}
                       <Star className="h-5 w-5 fill-current" aria-hidden="true" />
                     </div>
                     <div>
                       <p className="text-sm font-semibold">Course rating</p>
-                      <p className="mt-1 text-xs text-muted-foreground">{course.reviews.toLocaleString()} demo ratings</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {ratingSummary.total_reviews.toLocaleString()} student rating{ratingSummary.total_reviews === 1 ? "" : "s"}
+                      </p>
                     </div>
                   </div>
+                  {ratingSummary.can_rate ? (
+                    <div className="mt-5 rounded-xl border border-border bg-card p-5">
+                      <p className="text-sm font-semibold">
+                        {ratingSummary.my_rating ? "Update your rating" : "Rate this course"}
+                      </p>
+                      <div className="mt-3 flex items-center gap-2" role="group" aria-label="Rate this course from 1 to 5 stars">
+                        {[1, 2, 3, 4, 5].map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-label={`${value} star${value === 1 ? "" : "s"}`}
+                            aria-pressed={selectedRating === value}
+                            disabled={savingRating}
+                            onClick={() => {
+                              setSelectedRating(value);
+                              setRatingSaved(false);
+                            }}
+                            className="rounded p-1 text-[var(--gold)] transition hover:scale-110 disabled:cursor-wait disabled:opacity-50"
+                          >
+                            <Star
+                              className={`h-7 w-7 ${value <= selectedRating ? "fill-current" : ""}`}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                      <label className="mt-4 block">
+                        <span className="text-sm font-medium">Note (optional)</span>
+                        <textarea
+                          value={ratingNote}
+                          onChange={(event) => {
+                            setRatingNote(event.target.value);
+                            setRatingSaved(false);
+                          }}
+                          maxLength={1000}
+                          rows={3}
+                          placeholder="Share a note about your learning experience."
+                          className="mt-2 w-full resize-y rounded-lg border border-border bg-background p-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/20"
+                        />
+                        <span className="mt-1 block text-right text-xs text-muted-foreground">
+                          {ratingNote.length}/1000
+                        </span>
+                      </label>
+                      {selectedRating > 0 && (
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          Your rating: {selectedRating} out of 5
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void saveCourseRating()}
+                        disabled={!selectedRating || savingRating}
+                        className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {savingRating ? "Saving..." : "Save rating"}
+                      </button>
+                      {ratingError && <p role="alert" className="mt-3 text-sm text-red-600">{ratingError}</p>}
+                      {ratingSaved && <p role="status" className="mt-3 text-sm text-green-700">Your rating was saved.</p>}
+                    </div>
+                  ) : (
+                    <p className="mt-4 text-sm text-muted-foreground">
+                      Only enrolled students can rate this course.
+                    </p>
+                  )}
+                  {ratingSummary.notes?.length > 0 && (
+                    <section className="mt-6" aria-label="Student rating notes">
+                      <h3 className="text-base font-semibold">Student notes</h3>
+                      <div className="mt-3 space-y-3">
+                        {ratingSummary.notes.map((entry, index) => (
+                          <article
+                            key={`${entry.created_at}-${index}`}
+                            className="rounded-xl border border-border bg-card p-4"
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <p className="text-sm font-semibold text-[var(--gold)]">
+                                {entry.rating} out of 5 stars
+                              </p>
+                              <time
+                                dateTime={entry.created_at}
+                                className="text-xs text-muted-foreground"
+                              >
+                                {new Date(entry.created_at).toLocaleDateString()}
+                              </time>
+                            </div>
+                            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground/80">
+                              {entry.note}
+                            </p>
+                          </article>
+                        ))}
+                      </div>
+                    </section>
+                  )}
                 </section>
               )}
 

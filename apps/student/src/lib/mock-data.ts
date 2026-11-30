@@ -5,7 +5,7 @@ export type Course = {
   instructor: string;
   instructorTitle: string;
   category: string;
-  level: "Beginner" | "Intermediate" | "Advanced";
+  level: "General" | "Beginner" | "Intermediate" | "Advanced";
   duration: string;
   students: number;
   rating: number;

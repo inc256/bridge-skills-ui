@@ -34,7 +34,7 @@ export const Route = createFileRoute("/student/explore")({
 });
 
 // Types
-const levels = ["Any level", "Beginner", "Intermediate", "Advanced"];
+const levels = ["Any level", "General", "Beginner", "Intermediate", "Advanced"];
 const sortOptions = ["Newest", "Title A-Z"];
 type CourseTab = "my-courses" | "all" | "saved" | "recommended";
 

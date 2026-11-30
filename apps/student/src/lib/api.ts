@@ -140,7 +140,7 @@ export type Course = {
   instructor: string;
   instructorTitle: string;
   category: string;
-  level?: "Beginner" | "Intermediate" | "Advanced";
+  level?: "General" | "Beginner" | "Intermediate" | "Advanced";
   duration: string;
   students: number;
   rating: number;
@@ -635,6 +635,7 @@ function formatCourseDuration(value: unknown) {
 
 function normalizeLevel(value: string | undefined) {
   const level = (value || "beginner").toLowerCase();
+  if (level === "general") return "General" as const;
   if (level === "advanced") return "Advanced" as const;
   if (level === "intermediate") return "Intermediate" as const;
   return "Beginner" as const;
@@ -965,6 +966,34 @@ export async function getCourseInstructor(courseId: string): Promise<CourseInstr
 
 // ===================== ENROLLMENT FUNCTIONS =====================
 
+export type StudentWeeklyPlanWeek = {
+  week_number: number;
+  title: string;
+  focus: string;
+  tasks: {
+    id: string;
+    title: string;
+    module_id?: string;
+    lesson_id?: string;
+  }[];
+};
+
+export type StudentEnrollment = {
+  id: string;
+  course: Course | null;
+  status: string;
+  progress?: number;
+  enrolledAt?: string;
+  attemptNumber?: number;
+  timeframeDays?: number;
+  weeklyPlanTotalWeeks?: number;
+  originalDeadlineAt?: string;
+  expiresAt?: string;
+  completedAt?: string | null;
+  weeklyPlan: StudentWeeklyPlanWeek[];
+  completedTaskIds: string[];
+};
+
 export async function getMyEnrollments(availableCourses?: Course[]) {
   const [payload, courses] = await Promise.all([
     apiRequest<ApiEnvelope<any> | any>("/enrollments/"),
@@ -998,16 +1027,40 @@ export async function getMyEnrollments(availableCourses?: Course[]) {
       courseData?.progress_percentage ??
       courseData?.completion_percentage;
     return {
-      id: item?.id,
+      id: String(item?.id ?? ""),
       course,
       status: item?.status ?? "Active",
       progress:
         progressValue === undefined || progressValue === null
           ? undefined
           : normalizeProgress(progressValue),
-      enrolledAt: item?.enrolled_at ?? item?.created_at,
-    };
+      enrolledAt: item?.starts_at ?? item?.enrolled_at ?? item?.created_at,
+      attemptNumber: Number(item?.attempt_number ?? 1),
+      timeframeDays: Number(item?.timeframe_days ?? 30),
+      weeklyPlanTotalWeeks: Number(item?.weekly_plan_total_weeks ?? item?.weekly_plan?.length ?? 0),
+      originalDeadlineAt: item?.original_deadline_at,
+      expiresAt: item?.expires_at,
+      completedAt: item?.completed_at ?? null,
+      weeklyPlan: Array.isArray(item?.weekly_plan) ? item.weekly_plan : [],
+      completedTaskIds: Array.isArray(item?.completed_task_ids)
+        ? item.completed_task_ids.map(String)
+        : [],
+    } satisfies StudentEnrollment;
   });
+}
+
+export async function setWeeklyTaskProgress(
+  enrollmentId: string,
+  taskId: string,
+  completed: boolean,
+) {
+  return await apiRequest<{ task_progress: unknown }>(
+    `/enrollments/${encodeURIComponent(enrollmentId)}/tasks/${encodeURIComponent(taskId)}/`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ completed }),
+    },
+  );
 }
 
 export async function checkCourseEnrollment(courseSlug: string) {
@@ -1487,29 +1540,34 @@ export async function getEnrollmentProgress(enrollmentId: string) {
   }
 }
 
-// ===================== REVIEW FUNCTIONS =====================
+// ===================== COURSE RATINGS =====================
 
-export async function getCourseReviews(courseSlug: string) {
-  try {
-    const payload = await apiRequest<any>(`/courses/${courseSlug}/reviews/`);
-    return (Array.isArray(payload) ? payload : (payload?.results ?? [])) as any[];
-  } catch {
-    return [];
-  }
+export type CourseRatingSummary = {
+  avg_rating: number;
+  total_reviews: number;
+  my_rating: number | null;
+  my_note: string | null;
+  can_rate: boolean;
+  notes: Array<{
+    rating: number;
+    note: string;
+    created_at: string;
+  }>;
+};
+
+export async function getCourseRating(courseId: string): Promise<CourseRatingSummary> {
+  return apiRequest<CourseRatingSummary>(`/courses/${encodeURIComponent(courseId)}/rating/`);
 }
 
-export async function createCourseReview(
-  courseSlug: string,
-  data: { rating: number; comment: string },
-) {
-  try {
-    return await apiRequest<any>(`/courses/${courseSlug}/reviews/`, {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
-  } catch {
-    return null;
-  }
+export async function submitCourseRating(
+  courseId: string,
+  rating: number,
+  note?: string,
+): Promise<CourseRatingSummary> {
+  return apiRequest<CourseRatingSummary>(`/courses/${encodeURIComponent(courseId)}/rating/`, {
+    method: "POST",
+    body: JSON.stringify({ rating, note }),
+  });
 }
 
 // ===================== WISHLIST MANAGEMENT =====================
